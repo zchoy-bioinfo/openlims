@@ -8,6 +8,7 @@ from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
+from django.db.models.functions import Lower
 
 from apps.accounts.managers import OpenLIMSUserManager
 from apps.core.encryption import EncryptedTextField
@@ -144,6 +145,12 @@ class User(CustomDataMixin, AbstractUser):
     class Meta(AbstractUser.Meta):
         indexes = [
             GinIndex(fields=["custom_data"], name="user_custom_data_gin"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("email"),
+                name="user_email_ci_uniq",
+            ),
         ]
 
     def __str__(self) -> str:

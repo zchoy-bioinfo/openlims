@@ -18,7 +18,9 @@ class OpenLIMSUserManager(BaseUserManager):
         """Validate and normalize an email address to lowercase stripped form."""
         if not isinstance(email, str) or not email.strip():
             raise ValueError("The email field must be set.")
-        return self.normalize_email(email).strip().lower()
+        if "\r" in email or "\n" in email:
+            raise ValueError("The email field must not contain newline characters.")
+        return self.normalize_email(email.strip()).strip().lower()
 
     def create_user(
         self,
@@ -33,6 +35,8 @@ class OpenLIMSUserManager(BaseUserManager):
 
         user = self.model(email=normalized_email, **extra_fields)
         if password is not None and password != "":
+            if not isinstance(password, str) or not password.strip():
+                raise ValueError("Password must not be whitespace-only.")
             user.set_password(password)
         else:
             user.set_unusable_password()

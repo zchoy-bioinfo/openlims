@@ -8,7 +8,7 @@ from typing import Any
 from django.apps import apps
 from django.db import transaction
 
-from apps.accounts.models import OIDCGroupRoleMapping, SSOProviderConfig
+from apps.accounts.models import OIDCGroupRoleMapping, SSOProviderConfig, User
 from apps.accounts.permissions import clear_permission_cache
 from apps.core.context import get_request_context
 
@@ -18,13 +18,15 @@ _MISSING = object()
 def _lookup_claim_path(mapping: Mapping[str, Any], claim_path: str) -> Any:
     """Resolve a direct key or dotted nested path inside a claim mapping."""
     if claim_path in mapping:
-        return mapping[claim_path]
+        direct = mapping[claim_path]
+        if direct is not None:
+            return direct
     if "." not in claim_path:
-        return _MISSING
+        return mapping.get(claim_path, _MISSING)
     current: Any = mapping
     for part in claim_path.split("."):
         if not isinstance(current, Mapping) or part not in current:
-            return _MISSING
+            return mapping.get(claim_path, _MISSING)
         current = current[part]
     return current
 
@@ -39,12 +41,13 @@ def _extract_group_names(claims: Mapping[str, Any], claim_path: str) -> set[str]
     path = claim_path.strip()
 
     value = _lookup_claim_path(claims, path)
-    if value is _MISSING:
+    if value is _MISSING or value is None:
         for container_key in ("userinfo", "id_token"):
             container = claims.get(container_key)
             if isinstance(container, Mapping):
-                value = _lookup_claim_path(container, path)
-                if value is not _MISSING:
+                nested = _lookup_claim_path(container, path)
+                if nested is not _MISSING and nested is not None:
+                    value = nested
                     break
     if value is _MISSING or value is None:
         return set()
@@ -124,25 +127,34 @@ def apply_oidc_group_mappings(
         return
 
     with transaction.atomic():
-        existing_roles = dict(user.roles.values_list("pk", "slug"))
-        existing_labs = dict(user.labs.values_list("pk", "slug"))
+        locked_user = User.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+        if locked_user is None or not locked_user.is_active:
+            return
+        existing_roles = dict(locked_user.roles.values_list("pk", "slug"))
+        existing_labs = dict(locked_user.labs.values_list("pk", "slug"))
 
         roles_to_add = {}
         labs_to_add = {}
         for mapping in mappings:
             if mapping.role_id not in existing_roles:
                 roles_to_add[mapping.role_id] = mapping.role
-            if mapping.default_lab_id is not None and mapping.default_lab_id not in existing_labs:
+            if (
+                mapping.default_lab_id is not None
+                and mapping.default_lab is not None
+                and mapping.default_lab.is_active
+                and mapping.default_lab_id not in existing_labs
+            ):
                 labs_to_add[mapping.default_lab_id] = mapping.default_lab
 
         if not roles_to_add and not labs_to_add:
             return
 
         if roles_to_add:
-            user.roles.add(*roles_to_add.values())
+            locked_user.roles.add(*roles_to_add.values())
         if labs_to_add:
-            user.labs.add(*labs_to_add.values())
+            locked_user.labs.add(*labs_to_add.values())
 
+        clear_permission_cache(locked_user)
         clear_permission_cache(user)
 
         old_roles = sorted(existing_roles.values())
@@ -151,7 +163,7 @@ def apply_oidc_group_mappings(
         new_labs = sorted(set(existing_labs.values()) | {lab.slug for lab in labs_to_add.values()})
 
         _emit_role_change_audit(
-            user=user,
+            user=locked_user,
             provider_cfg=provider_cfg,
             old_roles=old_roles,
             new_roles=new_roles,

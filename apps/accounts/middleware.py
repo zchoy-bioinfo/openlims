@@ -6,9 +6,11 @@ import ipaddress
 import uuid
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import unquote
 
 from asgiref.sync import iscoroutinefunction, sync_to_async
 from csp.middleware import CSPMiddleware
+from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.utils.decorators import sync_and_async_middleware
@@ -19,36 +21,65 @@ from apps.core.context import RequestContext, reset_request_context, set_request
 _PROBE_PATHS: frozenset[str] = frozenset({"/healthz", "/readyz"})
 _EXEMPT_2FA_PREFIXES: tuple[str, ...] = ("/accounts/", "/static/", "/api/", "/mcp/")
 _DEFAULT_SESSION_TIMEOUT_MINUTES = 480
+_MAX_USER_AGENT_LEN = 512
 
 
 def _sanitize_request_id(raw: Any) -> str:
     if isinstance(raw, str):
-        cleaned = "".join(ch for ch in raw if 32 <= ord(ch) < 127).strip()[:64]
+        cleaned = "".join(ch for ch in raw if 32 <= ord(ch) < 127).strip()[:64].strip()
         if cleaned:
             return cleaned
     return uuid.uuid4().hex
+
+
+def _sanitize_user_agent(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = "".join(ch for ch in raw if not (ord(ch) < 32 or 127 <= ord(ch) < 160))
+    return cleaned.strip()[:_MAX_USER_AGENT_LEN]
 
 
 def _parse_valid_ip(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
     candidate = raw.strip()
-    if not candidate:
+    if not candidate or "%" in candidate:
         return None
     try:
-        return ipaddress.ip_address(candidate).compressed
+        addr = ipaddress.ip_address(candidate)
     except ValueError:
         return None
+    if getattr(addr, "scope_id", None) is not None:
+        return None
+    return addr.compressed
 
 
 def _extract_client_ip(request: HttpRequest) -> str | None:
-    forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if isinstance(forwarded_for, str) and forwarded_for.strip():
-        first_hop = forwarded_for.split(",", 1)[0]
-        parsed = _parse_valid_ip(first_hop)
-        if parsed is not None:
-            return parsed
+    """Return client IP from REMOTE_ADDR unless OPENLIMS_TRUSTED_PROXY_COUNT > 0.
+
+    When trusted proxies are configured (e.g., 1 behind nginx/GCLB/ALB), walk
+    that many hops from the right of X-Forwarded-For so spoofed leftmost hops
+    are ignored.
+    """
+    trusted_proxy_count = getattr(settings, "OPENLIMS_TRUSTED_PROXY_COUNT", 0)
+    if type(trusted_proxy_count) is int and trusted_proxy_count > 0:
+        forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        if isinstance(forwarded_for, str) and forwarded_for.strip():
+            hops = [hop.strip() for hop in forwarded_for.split(",") if hop.strip()]
+            if len(hops) >= trusted_proxy_count:
+                parsed = _parse_valid_ip(hops[-trusted_proxy_count])
+                if parsed is not None:
+                    return parsed
     return _parse_valid_ip(request.META.get("REMOTE_ADDR"))
+
+
+def _is_2fa_exempt_path(path: Any) -> bool:
+    if not isinstance(path, str):
+        return False
+    unquoted = unquote(path)
+    if ".." in path.split("/") or ".." in unquoted.split("/") or "\\" in path or "\\" in unquoted:
+        return False
+    return path in _PROBE_PATHS or path.startswith(_EXEMPT_2FA_PREFIXES)
 
 
 def _build_minimal_context(request: HttpRequest) -> RequestContext:
@@ -61,7 +92,7 @@ def _build_minimal_context(request: HttpRequest) -> RequestContext:
         source="web",
         api_key_prefix="",
         ip_address=_extract_client_ip(request),
-        user_agent=str(request.META.get("HTTP_USER_AGENT", "") or ""),
+        user_agent=_sanitize_user_agent(request.META.get("HTTP_USER_AGENT", "")),
         request_id=_sanitize_request_id(request.META.get("HTTP_X_REQUEST_ID")),
     )
 
@@ -81,7 +112,7 @@ def _build_request_context_and_apply_timeout(request: HttpRequest) -> RequestCon
         )
         effective_minutes = (
             timeout_minutes
-            if isinstance(timeout_minutes, int) and timeout_minutes > 0
+            if type(timeout_minutes) is int and timeout_minutes > 0
             else _DEFAULT_SESSION_TIMEOUT_MINUTES
         )
         request.session.set_expiry(effective_minutes * 60)
@@ -174,8 +205,7 @@ def Enforce2FAMiddleware(get_response: Callable[[HttpRequest], Any]) -> Any:
     if iscoroutinefunction(get_response):
 
         async def async_middleware(request: HttpRequest) -> Any:
-            path = request.path_info
-            if path in _PROBE_PATHS or path.startswith(_EXEMPT_2FA_PREFIXES):
+            if _is_2fa_exempt_path(request.path_info):
                 return await get_response(request)
             if await sync_to_async(_needs_2fa_redirect, thread_sensitive=True)(request):
                 return _make_2fa_redirect_with_csp(request)
@@ -184,8 +214,7 @@ def Enforce2FAMiddleware(get_response: Callable[[HttpRequest], Any]) -> Any:
         return async_middleware
 
     def sync_middleware(request: HttpRequest) -> Any:
-        path = request.path_info
-        if path in _PROBE_PATHS or path.startswith(_EXEMPT_2FA_PREFIXES):
+        if _is_2fa_exempt_path(request.path_info):
             return get_response(request)
         if _needs_2fa_redirect(request):
             return _make_2fa_redirect_with_csp(request)

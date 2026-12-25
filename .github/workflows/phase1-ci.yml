@@ -2083,7 +2083,15 @@ jobs:
                       "updated_at",
                   }
                   assert sso_cols == expected_sso_cols, f"SSOProviderConfig cols mismatch: {sso_cols}"
-              print("OK: migrate, user_custom_data_gin index, exact 9-column SSOProviderConfig")
+                  cur.execute(
+                      "SELECT indexdef FROM pg_indexes "
+                      "WHERE tablename = 'accounts_user' AND indexname = 'user_email_ci_uniq'"
+                  )
+                  ci_idx = cur.fetchone()
+                  assert ci_idx is not None and "lower" in ci_idx[0].lower(), (
+                      f"Missing user_email_ci_uniq index: {ci_idx}"
+                  )
+              print("OK: migrate, user_custom_data_gin, user_email_ci_uniq & 9-col SSOProviderConfig")
 
               # 3. Idempotent createcachetable & seed_openlims (non-re-granting check)
               call_command("createcachetable")
@@ -2113,23 +2121,52 @@ jobs:
 
               # 4. Concurrent bootstrap_db advisory lock (88421001) + preserve password
               bootstrap_errs = []
+              boot_barrier = threading.Barrier(2)
 
-              def _run_bootstrap():
+              def _run_bootstrap(use_barrier=False):
                   try:
+                      if use_barrier:
+                          boot_barrier.wait(timeout=10)
                       call_command("bootstrap_db")
                   except BaseException as exc:
                       bootstrap_errs.append(exc)
                   finally:
                       connections.close_all()
 
-              t1 = threading.Thread(target=_run_bootstrap)
-              t2 = threading.Thread(target=_run_bootstrap)
+              t1 = threading.Thread(target=_run_bootstrap, args=(True,))
+              t2 = threading.Thread(target=_run_bootstrap, args=(True,))
               t1.start()
               t2.start()
               t1.join(timeout=60)
               t2.join(timeout=60)
               assert not t1.is_alive() and not t2.is_alive(), "bootstrap_db threads hung"
               assert not bootstrap_errs, f"bootstrap_db concurrent errors: {bootstrap_errs}"
+
+              # Verify pg_advisory_lock(88421001) actually blocks bootstrap_db until released.
+              with connection.cursor() as cur:
+                  cur.execute("SELECT pg_advisory_lock(88421001)")
+              try:
+                  tb = threading.Thread(target=_run_bootstrap, args=(False,))
+                  tb.start()
+                  deadline = time.monotonic() + 5.0
+                  saw_wait = False
+                  import psycopg
+                  while time.monotonic() < deadline:
+                      with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as obs:
+                          row = obs.execute(
+                              "SELECT count(*) FROM pg_locks "
+                              "WHERE locktype = 'advisory' AND granted = false"
+                          ).fetchone()
+                          if row and row[0] >= 1:
+                              saw_wait = True
+                              break
+                      time.sleep(0.05)
+                  assert saw_wait, "Expected bootstrap_db to wait on pg_advisory_lock(88421001)"
+              finally:
+                  with connection.cursor() as cur:
+                      cur.execute("SELECT pg_advisory_unlock(88421001)")
+              tb.join(timeout=60)
+              assert not tb.is_alive() and not bootstrap_errs, f"Lock test failed: {bootstrap_errs}"
               su_email = os.environ["DJANGO_SUPERUSER_EMAIL"].strip().lower()
               su = User.objects.get(email=su_email)
               assert su.is_superuser and su.is_staff
@@ -2228,13 +2265,27 @@ jobs:
                   pass
               else:
                   raise AssertionError("Expected IntegrityError on case-insensitive dup email")
-              for bad_email in ("", "   ", None):
+              try:
+                  with transaction.atomic():
+                      User.objects.create(email="DIRECT.DUP@example.org", password="!")
+                      User.objects.create(email="direct.dup@example.org", password="!")
+              except IntegrityError:
+                  pass
+              else:
+                  raise AssertionError("Expected IntegrityError on direct mixed-case User.create")
+              for bad_email in ("", "   ", None, "bad\r\n@example.org"):
                   try:
                       User.objects.create_user(email=bad_email)
                   except ValueError:
                       pass
                   else:
                       raise AssertionError(f"Expected ValueError for email={bad_email!r}")
+              try:
+                  User.objects.create_user(email="ws-pw@example.org", password="   ")
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValueError for whitespace-only password")
               for bad_kw in ({"is_staff": False}, {"is_superuser": False}):
                   try:
                       User.objects.create_superuser(email="bad-su@example.org", password="pw", **bad_kw)
@@ -2343,7 +2394,18 @@ jobs:
               assert sa_adapter.is_open_for_signup(req, fake_disabled_login) is False
               sa_adapter.pre_social_login(req, fake_enabled_login)
               assert req.session["oidc_auth_time"] == 1700000123
-              for bad_auth in (True, "not-a-num", None):
+              for bad_auth in (
+                  True,
+                  "not-a-num",
+                  None,
+                  float("inf"),
+                  1e309,
+                  float("nan"),
+                  "\u00b2",
+                  "\u0661\u0662\u0663",
+                  -10,
+                  0,
+              ):
                   bad_login = types.SimpleNamespace(
                       account=types.SimpleNamespace(provider="corp-idp", extra_data={"auth_time": bad_auth}),
                       provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
@@ -2353,6 +2415,51 @@ jobs:
                   t_before = int(time.time())
                   sa_adapter.pre_social_login(req, bad_login)
                   assert req.session["oidc_auth_time"] >= t_before
+              for future_auth in (9999999999, "9" * 25):
+                  future_login = types.SimpleNamespace(
+                      account=types.SimpleNamespace(provider="corp-idp", extra_data={"auth_time": future_auth}),
+                      provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
+                      is_existing=False,
+                      user=None,
+                  )
+                  sa_adapter.pre_social_login(req, future_login)
+                  assert req.session["oidc_auth_time"] == 0, (
+                      f"Expected 0 for future auth_time={future_auth!r}, got {req.session['oidc_auth_time']}"
+                  )
+              # Provider-ID mismatch fail-closed across provider.app, account, token.app
+              mismatch_cases = (
+                  types.SimpleNamespace(
+                      account=types.SimpleNamespace(provider="off-idp", extra_data={}),
+                      provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
+                      token=None,
+                      is_existing=False,
+                      user=None,
+                  ),
+                  types.SimpleNamespace(
+                      account=types.SimpleNamespace(provider="corp-idp", extra_data={}),
+                      provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
+                      token=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="off-idp")),
+                      is_existing=False,
+                      user=None,
+                  ),
+              )
+              for mm in mismatch_cases:
+                  assert sa_adapter.is_open_for_signup(req, mm) is False
+                  try:
+                      sa_adapter.pre_social_login(req, mm)
+                  except ImmediateHttpResponse as exc:
+                      assert exc.response.status_code == 403
+                  else:
+                      raise AssertionError("Expected 403 on provider-ID mismatch in pre_social_login")
+                  mm_user = User(email="should-not-save@example.org")
+                  mm.user = mm_user
+                  try:
+                      sa_adapter.save_user(req, mm)
+                  except ImmediateHttpResponse as exc:
+                      assert exc.response.status_code == 403
+                  else:
+                      raise AssertionError("Expected 403 on provider-ID mismatch in save_user")
+                  assert not User.objects.filter(email="should-not-save@example.org").exists()
               try:
                   sa_adapter.pre_social_login(req, fake_disabled_login)
               except ImmediateHttpResponse as exc:
@@ -2375,6 +2482,7 @@ jobs:
                   raise AssertionError("Expected ImmediateHttpResponse for disabled user")
 
               bio_lab = create_or_update_lab(su, slug="bio-lab", name="Bio Lab")
+              archived_lab = create_or_update_lab(su, slug="archived-lab", name="Archived Lab", is_active=True)
               upsert_oidc_group_mapping(
                   su,
                   provider=enabled_sso,
@@ -2383,6 +2491,61 @@ jobs:
                   default_lab=bio_lab,
                   priority=10,
               )
+              # Verify upsert_oidc_group_mapping update audit diff, pre-write validation & inactive default_lab
+              arch_map = upsert_oidc_group_mapping(
+                  su,
+                  provider=enabled_sso,
+                  group_name="Archived Group",
+                  role_slug="supervisor",
+                  default_lab=archived_lab,
+                  priority=15,
+              )
+              audit_spy = []
+              with mock.patch(
+                  "apps.accounts.services._record_audit_if_installed",
+                  side_effect=lambda **kw: audit_spy.append(kw),
+              ):
+                  upsert_oidc_group_mapping(
+                      su,
+                      provider=enabled_sso,
+                      group_name="Archived Group",
+                      role_slug="supervisor",
+                      default_lab=bio_lab,
+                      priority=25,
+                  )
+              assert len(audit_spy) == 1 and audit_spy[0]["action"] == "UPDATE"
+              assert audit_spy[0]["changes"]["default_lab"] == {"old": "archived-lab", "new": "bio-lab"}
+              assert audit_spy[0]["changes"]["priority"] == {"old": 15, "new": 25}
+              for bad_prio in (-1, 32768, True, False, "10"):
+                  try:
+                      upsert_oidc_group_mapping(
+                          su,
+                          provider=enabled_sso,
+                          group_name="Bad Prio",
+                          role_slug="supervisor",
+                          priority=bad_prio,
+                      )
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValidationError for priority={bad_prio!r}")
+              arch_map.default_lab = archived_lab
+              arch_map.save(update_fields=["default_lab"])
+              archived_lab.is_active = False
+              archived_lab.save(update_fields=["is_active"])
+              try:
+                  upsert_oidc_group_mapping(
+                      su,
+                      provider=enabled_sso,
+                      group_name="Inactive Lab Grp",
+                      role_slug="supervisor",
+                      default_lab=archived_lab,
+                  )
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError for inactive default_lab")
+
               sso_member = User.objects.create_user(email="sync-me@example.org")
               custom_keep = create_role(su, slug="keep-me", name="Keep Me")
               sso_member.roles.add(custom_keep)
@@ -2397,6 +2560,43 @@ jobs:
               assert sso_member.roles.filter(slug="lab_member").exists()
               assert sso_member.labs.filter(slug="bio-lab").exists()
               assert sso_member.labs.filter(slug="default").exists()
+              # Inactive default_lab skipped & None top-level/flat dotted claim falls back to nested
+              apply_oidc_group_mappings(
+                  sso_member,
+                  enabled_sso,
+                  {
+                      "realm_access.roles": None,
+                      "realm_access": {"roles": None},
+                      "userinfo": {"realm_access": {"roles": ["Archived Group"]}},
+                  },
+              )
+              assert not sso_member.labs.filter(slug="archived-lab").exists()
+              fallback_u = User.objects.create_user(email="nested-fb@example.org")
+              apply_oidc_group_mappings(
+                  fallback_u,
+                  enabled_sso,
+                  {
+                      "realm_access.roles": None,
+                      "realm_access": {"roles": None},
+                      "userinfo": {"realm_access": {"roles": ["Lab Leads"]}},
+                  },
+              )
+              assert fallback_u.roles.filter(slug="supervisor").exists()
+              # No-op upsert_oidc_group_mapping emits zero UPDATE audits
+              noop_spy = []
+              with mock.patch(
+                  "apps.accounts.services._record_audit_if_installed",
+                  side_effect=lambda **kw: noop_spy.append(kw),
+              ):
+                  upsert_oidc_group_mapping(
+                      su,
+                      provider=enabled_sso,
+                      group_name="Lab Leads",
+                      role_slug="supervisor",
+                      default_lab=bio_lab,
+                      priority=10,
+                  )
+              assert noop_spy == [], f"Expected no audit for no-op mapping update, got {noop_spy}"
               # Disabled sync_roles_on_login -> no-op
               no_sync_sso = upsert_sso_provider(
                   su,
@@ -2431,6 +2631,42 @@ jobs:
               assert saved_u.roles.filter(slug="supervisor").exists()
               assert saved_u.labs.filter(slug="bio-lab").exists()
               assert req.session["oidc_auth_time"] == 1700000456
+              # Real allauth complete_login re-auth test: oidc_auth_time survives logout() flush
+              from allauth.socialaccount.internal.flows.login import complete_login as allauth_complete_login
+              from allauth.socialaccount.models import SocialAccount, SocialLogin
+              from allauth.socialaccount.providers.openid_connect.provider import OpenIDConnectProvider
+              from django.contrib.auth import login as django_login
+
+              reauth_u = User.objects.create_user(email="reauth-sso@example.org")
+              reauth_app = SocialApp(
+                  provider="openid_connect",
+                  provider_id="corp-idp",
+                  name="Corp IdP",
+                  client_id="corp-cid",
+                  secret="corp-secret-value",
+                  settings={"server_url": "https://login.example.org", "fetch_userinfo": True},
+              )
+              reauth_req = rf.get("/accounts/oidc/corp-idp/login/callback/")
+              reauth_req.session = SessionStore()
+              reauth_req.session.create()
+              reauth_req.user = reauth_u
+              django_login(reauth_req, reauth_u, backend="django.contrib.auth.backends.ModelBackend")
+              reauth_req.session["oidc_auth_time"] = 100
+              reauth_sa = SocialAccount.objects.create(
+                  user=reauth_u,
+                  provider="corp-idp",
+                  uid="reauth-uid-1",
+                  extra_data={"id_token": {"auth_time": 1700000789}},
+              )
+              reauth_provider = OpenIDConnectProvider(reauth_req, app=reauth_app)
+              reauth_sl = SocialLogin(user=reauth_u, account=reauth_sa)
+              reauth_sl.provider = reauth_provider
+              reauth_sl.state = {"process": "login"}
+              reauth_resp = allauth_complete_login(reauth_req, reauth_sl)
+              assert reauth_resp.status_code == 302
+              assert reauth_req.session.get("oidc_auth_time") == 1700000789, (
+                  f"oidc_auth_time lost on complete_login re-auth: {reauth_req.session.get('oidc_auth_time')}"
+              )
               print("OK: OpenLIMSAccountAdapter, OpenLIMSSocialAccountAdapter & apply_oidc_group_mappings")
 
               # 8. Permissions (all > lab > own, single query, shallow copy, API key before superadmin)
@@ -2501,6 +2737,12 @@ jobs:
               assert has_permission(su, "specimens.view", api_key=admin_key) is True
               assert has_permission(su, "roles.manage", api_key=admin_key) is False
               assert has_permission(alice, "specimens.view", api_key=admin_key) is False
+              # None == None guard on unsaved principals/objects
+              unsaved_u = User(email="unsaved@example.org", is_active=True)
+              unsaved_key = APIKey(name="Unsaved", prefix="00000000", key_hash="0" * 64, scopes=["specimens.view"])
+              unsaved_obj = types.SimpleNamespace(author_id=None, actor_id=None, user_id=None, created_by_id=None)
+              assert has_permission(unsaved_u, "specimens.view", unsaved_obj, api_key=unsaved_key) is False
+              assert has_permission(unsaved_u, "specimens.view", unsaved_obj) is False
               print("OK: get_effective_permissions, has_permission & API-key-before-superadmin")
 
               # 9. APIKey authentication, constant-time, throttling, validation
@@ -2526,6 +2768,11 @@ jobs:
                   f"lims_live_{admin_key.prefix.upper()}_" + ("A" * 43),
                   "lims_live_short_" + ("A" * 43),
                   f"lims_live_{admin_key.prefix}_short",
+                  f"lims_live_{admin_key.prefix}_" + ("\ud800" * 32),
+                  f"lims_live_{admin_key.prefix}_" + ("\x00" * 32),
+                  f"lims_live_{admin_key.prefix}_" + ("\u03b1" * 32),
+                  f"lims_live_{admin_key.prefix}_" + ("A" * 300),
+                  f"lims_live_{admin_key.prefix}_" + ("A" * (1024 * 1024)),
               ):
                   try:
                       authenticate_api_key_token(bad_tok)
@@ -2565,20 +2812,51 @@ jobs:
               else:
                   raise AssertionError("Expected PermissionDenied on expired key")
               assert has_permission(mgr, "audit.view", api_key=exp_key) is False
+              # Pre-redacted key_hash in create_api_key audit diff
+              key_audit_spy = []
+              with mock.patch(
+                  "apps.accounts.services._record_audit_if_installed",
+                  side_effect=lambda **kw: key_audit_spy.append(kw),
+              ):
+                  create_api_key(su, "PreRedacted", ["specimens.view"])
+              assert len(key_audit_spy) == 1
+              assert key_audit_spy[0]["changes"]["key_hash"] == {"old": None, "new": "[REDACTED]"}
+              # revoke_api_key lock-then-authorize blocks stale non-admin APIKey.user pointing to admin
+              stale_admin_key = APIKey.objects.get(pk=admin_key.pk)
+              stale_admin_key.user = alice
+              delegated_mgr = create_user_account(
+                  su,
+                  email="deleg-keys@example.org",
+                  roles=[create_role(su, slug="key-mgr-only", name="Key Mgr", permissions={"apikeys.manage_all": "all"})],
+                  labs=[lab_a],
+              )
+              try:
+                  revoke_api_key(delegated_mgr, stale_admin_key)
+              except PermissionDenied:
+                  pass
+              else:
+                  raise AssertionError("Expected PermissionDenied revoking admin key via stale user ref")
               revoke_api_key(mgr, non_mcp_key)
+              # Conditional last_used_at update never touches revoked keys
+              APIKey.objects.filter(pk=non_mcp_key.pk).update(last_used_at=None)
               try:
                   authenticate_api_key_token(non_mcp_raw)
               except PermissionDenied:
                   pass
-              else:
-                  raise AssertionError("Expected PermissionDenied on revoked key")
-              for bad_scopes in (["*"], ["audit.*"], ["no.such.perm"], "audit.view", []):
+              assert APIKey.objects.get(pk=non_mcp_key.pk).last_used_at is None
+              for bad_scopes in (["*"], ["audit.*"], ["no.such.perm"], "audit.view", [], {"audit.view": "all"}):
                   try:
                       create_api_key(su, "Bad", bad_scopes)
                   except ValidationError:
                       pass
                   else:
                       raise AssertionError(f"Expected ValidationError for scopes={bad_scopes!r}")
+              try:
+                  create_api_key(su, "BadBool", ["specimens.view"], allow_mcp=1)
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError for non-bool allow_mcp")
               try:
                   create_api_key(mgr, "Esc", ["roles.manage"])
               except PermissionDenied:
@@ -2682,12 +2960,116 @@ jobs:
               )
               assert alice.roles.filter(slug="supervisor").exists()
 
-              # Concurrent last-active-admin lockout guard
+              # Expanded non-escalation, forged Role, lab-scope, bool/int, SSO scheme & deadlock tests
+              admin_role = Role.objects.get(slug="admin")
+              it_role = Role.objects.get(slug="it_support")
+              lm_role_ref = Role.objects.get(slug="lab_member")
+              mgr_role_ref = Role.objects.get(slug="lab_manager")
+              sup_role_ref = Role.objects.get(slug="supervisor")
+              esc_custom = create_role(
+                  su,
+                  slug="esc-roles-mgr",
+                  name="Esc Roles Mgr",
+                  permissions={"roles.manage": "all"},
+              )
+              dual_user = create_user_account(
+                  su,
+                  email="dual-ab@example.org",
+                  roles=[lm_role_ref],
+                  labs=[lab_a, lab_b],
+              )
+              mgr_b = create_user_account(
+                  su,
+                  email="mgr-b@example.org",
+                  roles=[mgr_role_ref],
+                  labs=[lab_b],
+              )
+              forged_admin = Role(pk=admin_role.pk, slug="admin", name="Fake", is_superadmin=False)
+              forged_member = Role(pk=lm_role_ref.pk, slug="lab_member", name="Fake", is_superadmin=True)
+              forged_it = Role(pk=it_role.pk, slug="it_support", name="Fake", is_superadmin=False)
+              for esc_fn in (
+                  lambda: create_user_account(mgr, email="esc1@example.org", roles=[it_role], labs=[lab_a]),
+                  lambda: update_user_account(mgr, mgr, roles=[mgr_role_ref, it_role]),
+                  lambda: update_user_account(mgr, mgr, roles=[lm_role_ref]),
+                  lambda: update_user_account(mgr, it_user, email="hijack@example.org"),
+                  lambda: create_user_account(mgr, email="esc2@example.org", roles=[esc_custom], labs=[lab_a]),
+                  lambda: create_user_account(it_user, email="esc3@example.org", roles=[esc_custom], labs=[lab_a]),
+                  lambda: update_user_account(it_user, alice, roles=[esc_custom]),
+                  lambda: create_user_account(mgr, email="esc4@example.org", roles=[forged_admin], labs=[lab_a]),
+                  lambda: update_user_account(mgr, alice, roles=[forged_admin]),
+                  lambda: update_user_account(it_user, alice, roles=[forged_it, esc_custom]),
+                  lambda: upsert_oidc_group_mapping(it_user, provider=enabled_sso, group_name="forged-g", role=forged_admin),
+                  lambda: delete_custom_role(
+                      create_user_account(
+                          su,
+                          email="lim-rm@example.org",
+                          roles=[create_role(su, slug="lim-rm-role", name="Lim RM", permissions={"roles.manage": "all"})],
+                      ),
+                      create_role(su, slug="lim-del-src", name="Del Src"),
+                      reassign_to=it_role,
+                      reason="esc reassign",
+                  ),
+                  lambda: create_user_account(mgr_b, email="def-lab@example.org", labs=None),
+                  lambda: create_user_account(mgr_b, email="empty-lab@example.org", labs=[]),
+                  lambda: update_user_account(mgr, dual_user, labs=[lab_a]),
+                  lambda: update_user_account(mgr, dual_user, is_active=False),
+                  lambda: update_user_account(mgr, dual_user, email="cross-lab@example.org"),
+                  lambda: create_or_update_lab(mgr, slug="unauth-lab", name="Unauth"),
+              ):
+                  try:
+                      esc_fn()
+                  except PermissionDenied:
+                      pass
+                  else:
+                      raise AssertionError("Expected PermissionDenied in M3 r2 non-escalation/lab-scope test")
+              # Invalid inputs, strict bool/int, nonexistent PKs, blank email, SSO URL/secret, no-op/dup audits
+              for bad_sso_kw in (
+                  {"issuer_url": "ftp://bad.example.org", "client_secret": "valid-sec"},
+                  {"issuer_url": "http://bad.example.org", "client_secret": "valid-sec"},
+                  {"issuer_url": "javascript:alert(1)", "client_secret": "valid-sec"},
+                  {"issuer_url": "https://ok.example.org", "client_secret": "   "},
+                  {"issuer_url": "https://ok.example.org", "client_secret": "valid-sec", "is_enabled": 1},
+              ):
+                  try:
+                      upsert_sso_provider(su, provider_id="bad-sso", name="Bad", client_id="c", **bad_sso_kw)
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValidationError for SSO kwargs={bad_sso_kw!r}")
+              for bad_role_fn in (
+                  lambda: create_role(su, slug="bad-list-perms", name="Bad List", permissions=[]),
+                  lambda: delete_custom_role(su, esc_custom, reassign_to=Role(pk=999999, slug="x", name="X"), reason="x"),
+                  lambda: delete_custom_role(su, esc_custom, reassign_to=Role(slug="unsaved", name="U"), reason="x"),
+                  lambda: update_user_account(su, alice, email="   "),
+                  lambda: create_user_account(su, email="bad-bool@example.org", is_active=1),
+                  lambda: create_or_update_lab(su, slug="bad-lab-b", name="Bad Lab", is_active=0),
+                  lambda: create_or_update_lab(su, slug="unsaved-l", name="Unsaved", lab=Lab(slug="u", name="U")),
+              ):
+                  try:
+                      bad_role_fn()
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError("Expected ValidationError in M3 r2 validation test")
+              # Duplicate roles must not emit bogus ROLE_CHANGE audit
+              dup_audit_spy = []
+              with mock.patch(
+                  "apps.accounts.services._record_audit_if_installed",
+                  side_effect=lambda **kw: dup_audit_spy.append(kw),
+              ):
+                  update_user_account(su, alice, roles=[lm_role_ref, lm_role_ref])
+              assert dup_audit_spy == [], f"Expected no audit for duplicate unchanged roles, got {dup_audit_spy}"
+              # create_or_update_lab happy path (create + update)
+              ops_lab = create_or_update_lab(su, slug="ops-lab", name="Ops Lab")
+              ops_lab = create_or_update_lab(su, slug="ops-lab", name="Operations Lab", lab=ops_lab)
+              assert ops_lab.name == "Operations Lab"
+
+              # Concurrent last-active-admin lockout guard + forged Role + non-bool is_active
               admin2 = create_user_account(
                   su,
                   email="admin2@example.org",
                   password="strong-ci-password-456",
-                  roles=[Role.objects.get(slug="admin")],
+                  roles=[admin_role],
                   labs=[lab_a],
               )
               barrier = threading.Barrier(2)
@@ -2722,9 +3104,63 @@ jobs:
               )
               assert sorted(race_results) == ["blocked", "ok"], f"Unexpected race results: {race_results}"
               assert User.objects.filter(is_active=True, roles__is_superadmin=True).distinct().count() == 1
-              # Re-activate whichever admin was deactivated for middleware tests below
               winner_admin = User.objects.filter(is_active=True, roles__is_superadmin=True).first()
-              print("OK: non-escalation, system role immutability, PROTECT & concurrent last-admin guard")
+              for bad_active in (0, "", [], "false"):
+                  try:
+                      update_user_account(winner_admin, winner_admin, is_active=bad_active, reason="bypass")
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValidationError for is_active={bad_active!r}")
+              try:
+                  update_user_account(winner_admin, winner_admin, roles=[forged_member], reason="forged strip")
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError stripping last admin via forged Role")
+              assert User.objects.get(pk=winner_admin.pk).is_active is True
+
+              # Concurrent PG16 AB-BA deadlock regression: delete_custom_role + update_user_account
+              dl_target = create_user_account(su, email="dl-target@example.org", roles=[lm_role_ref], labs=[lab_a])
+              for dl_i in range(5):
+                  dl_role = create_role(su, slug=f"dl-role-{dl_i}", name=f"DL Role {dl_i}")
+                  dl_target.roles.add(dl_role)
+                  dl_barrier = threading.Barrier(2)
+                  dl_errs = []
+
+                  def _dl_delete(r_pk=dl_role.pk, b=dl_barrier, errs=dl_errs):
+                      try:
+                          actor_u = User.objects.get(pk=winner_admin.pk)
+                          r_obj = Role.objects.get(pk=r_pk)
+                          b.wait(timeout=10)
+                          delete_custom_role(actor_u, r_obj, reassign_to=sup_role_ref, reason="dl test")
+                      except BaseException as exc:
+                          errs.append(exc)
+                      finally:
+                          connections.close_all()
+
+                  def _dl_update(r_pk=dl_role.pk, b=dl_barrier, errs=dl_errs):
+                      try:
+                          actor_u = User.objects.get(pk=winner_admin.pk)
+                          t_obj = User.objects.get(pk=dl_target.pk)
+                          r_obj = Role.objects.get(pk=r_pk)
+                          b.wait(timeout=10)
+                          update_user_account(actor_u, t_obj, roles=[r_obj, lm_role_ref], reason="dl test")
+                      except ValidationError:
+                          pass
+                      except BaseException as exc:
+                          errs.append(exc)
+                      finally:
+                          connections.close_all()
+
+                  dt1 = threading.Thread(target=_dl_delete)
+                  dt2 = threading.Thread(target=_dl_update)
+                  dt1.start()
+                  dt2.start()
+                  dt1.join(timeout=30)
+                  dt2.join(timeout=30)
+                  assert not dl_errs, f"Deadlock/unexpected error in iteration {dl_i}: {dl_errs!r}"
+              print("OK: non-escalation, system role immutability, PROTECT & concurrent last-admin/deadlock guards")
 
               # 11. SecurityPolicy constraints, RequestContextMiddleware & Enforce2FAMiddleware
               for bad_id in (0, 2):
@@ -2746,13 +3182,23 @@ jobs:
                   pass
               else:
                   raise AssertionError("Expected IntegrityError for session_timeout_minutes=0")
-              for bad_timeout in (True, False, 0, -5):
+              for bad_timeout in (True, False, 0, -5, 525601):
                   try:
                       update_security_policy(winner_admin, session_timeout_minutes=bad_timeout)
                   except ValidationError:
                       pass
                   else:
                       raise AssertionError(f"Expected ValidationError for timeout={bad_timeout!r}")
+              for bad_pol_fn in (
+                  lambda: update_security_policy(winner_admin, require_change_reason_for_critical_edits="false"),
+                  lambda: update_security_policy(winner_admin, default_new_user_role=admin_role),
+              ):
+                  try:
+                      bad_pol_fn()
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError("Expected ValidationError for invalid SecurityPolicy field")
               update_security_policy(winner_admin, session_timeout_minutes=120)
 
               anon_client = Client()
@@ -2764,26 +3210,69 @@ jobs:
                       "/ctx/",
                       HTTP_X_REQUEST_ID="req\r\n-42",
                       HTTP_X_FORWARDED_FOR="203.0.113.7, 10.0.0.1",
+                      HTTP_USER_AGENT="Agent\r\n\x00" + ("A" * 600),
+                      REMOTE_ADDR="127.0.0.1",
                   )
               assert cr.status_code == 200 and len(cq) == 0, f"anon /ctx/ queries={len(cq)}"
               cdata = cr.json()
-              assert cdata["ip_address"] == "203.0.113.7"
+              # Default ignores X-Forwarded-For strictly
+              assert cdata["ip_address"] == "127.0.0.1", f"Spoofed XFF trusted: {cdata}"
               assert cdata["request_id"] == "req-42"
               assert get_request_context() is None
-              bad_ip_cr = anon_client.get("/ctx/", HTTP_X_FORWARDED_FOR="not-an-ip", REMOTE_ADDR="127.0.0.1")
-              assert bad_ip_cr.json()["ip_address"] == "127.0.0.1"
+              # Trusted proxy count walks from right
+              with override_settings(OPENLIMS_TRUSTED_PROXY_COUNT=1):
+                  cr_p1 = anon_client.get(
+                      "/ctx/",
+                      HTTP_X_FORWARDED_FOR="198.51.100.9, 203.0.113.7",
+                      REMOTE_ADDR="10.0.0.1",
+                  )
+                  assert cr_p1.json()["ip_address"] == "203.0.113.7"
+              with override_settings(OPENLIMS_TRUSTED_PROXY_COUNT=2):
+                  cr_p2 = anon_client.get(
+                      "/ctx/",
+                      HTTP_X_FORWARDED_FOR="198.51.100.9, 203.0.113.7, 10.0.0.2",
+                      REMOTE_ADDR="10.0.0.1",
+                  )
+                  assert cr_p2.json()["ip_address"] == "203.0.113.7"
+                  cr_p2_short = anon_client.get("/ctx/", HTTP_X_FORWARDED_FOR="203.0.113.7", REMOTE_ADDR="10.0.0.1")
+                  assert cr_p2_short.json()["ip_address"] == "10.0.0.1"
+              # Reject IPv6 zone IDs & verify UA / request_id sanitization
+              zone_cr = anon_client.get("/ctx/", REMOTE_ADDR="fe80::1%eth0")
+              assert zone_cr.json()["ip_address"] is None
+              with override_settings(OPENLIMS_TRUSTED_PROXY_COUNT=1):
+                  zone_xff = anon_client.get("/ctx/", HTTP_X_FORWARDED_FOR="fe80::1%eth0", REMOTE_ADDR="127.0.0.1")
+                  assert zone_xff.json()["ip_address"] == "127.0.0.1"
+              from apps.accounts.middleware import _sanitize_request_id, _sanitize_user_agent
+              assert _sanitize_request_id(("a" * 63) + "   b") == "a" * 63
+              ua_clean = _sanitize_user_agent("Agent\r\n\x00" + ("A" * 600))
+              assert "\r" not in ua_clean and "\n" not in ua_clean and "\x00" not in ua_clean
+              assert len(ua_clean) == 512
               try:
                   anon_client.get("/boom/")
               except RuntimeError:
                   pass
               assert get_request_context() is None
 
-              # Enforce2FAMiddleware: exemptions, CSP on 302, RECOVERY_CODES-only, override tri-state
+              # Enforce2FAMiddleware: exemptions, dot-segment bypass, CSP on 302, RECOVERY_CODES-only, WEBAUTHN
               auth_client = Client()
               auth_client.force_login(winner_admin)
               for exempt in ("/healthz", "/readyz", "/static/probe.css", "/accounts/2fa/", "/api/v1/probe/", "/mcp/"):
                   er = auth_client.get(exempt)
                   assert er.status_code != 302, f"Exempt path {exempt} redirected"
+              traversal_mw = Enforce2FAMiddleware(lambda _req: HttpResponse("ok"))
+              for bad_path in (
+                  "/accounts/../secret",
+                  "/static/../secret",
+                  "/api/../secret",
+                  "/mcp/../secret",
+                  "/accounts/%2e%2e/secret",
+              ):
+                  t_req = rf.get(bad_path)
+                  t_req.path_info = bad_path
+                  t_req.user = winner_admin
+                  t_resp = traversal_mw(t_req)
+                  assert t_resp.status_code == 302, f"Traversal {bad_path} bypassed 2FA!"
+                  assert "script-src 'self'" in t_resp.headers.get("Content-Security-Policy", "")
               r2fa = auth_client.get("/", follow=False)
               assert r2fa.status_code == 302
               assert "/accounts/2fa/" in r2fa.headers["Location"]
@@ -2816,13 +3305,21 @@ jobs:
               winner_admin.require_2fa_override = None
               winner_admin.save(update_fields=["require_2fa_override"])
 
-              # TOTP enrollment satisfies 2FA
-              Authenticator.objects.create(
+              # TOTP and WEBAUTHN enrollments each satisfy 2FA
+              totp_auth = Authenticator.objects.create(
                   user=winner_admin,
                   type=Authenticator.Type.TOTP,
                   data={"secret": "JBSWY3DPEHPK3PXP"},
               )
               assert auth_client.get("/").status_code == 200
+              totp_auth.delete()
+              wa_auth = Authenticator.objects.create(
+                  user=winner_admin,
+                  type=Authenticator.Type.WEBAUTHN,
+                  data={"name": "Security Key", "credential": {"id": "test-cred"}},
+              )
+              assert auth_client.get("/").status_code == 200
+              wa_auth.delete()
 
               # Forced override on lab_member
               bob.require_2fa_override = True
@@ -2831,7 +3328,7 @@ jobs:
               bob_client.force_login(bob)
               assert bob_client.get("/", follow=False).status_code == 302
 
-              # Async middleware paths (ASGI safety)
+              # Async middleware paths (ASGI safety + dot-segment bypass)
               async def _check_async_middleware():
                   async def _inner(req_obj):
                       ctx = get_request_context()
@@ -2848,6 +3345,19 @@ jobs:
                   r_e2 = await e2_mw(async_req)
                   assert r_e2.status_code == 302
                   assert "script-src 'self'" in r_e2.headers.get("Content-Security-Policy", "")
+                  for bad_path in (
+                      "/accounts/../secret",
+                      "/static/../secret",
+                      "/api/../secret",
+                      "/mcp/../secret",
+                      "/accounts/%2e%2e/secret",
+                  ):
+                      a_trav = rf.get(bad_path)
+                      a_trav.path_info = bad_path
+                      a_trav.user = bob
+                      a_resp = await e2_mw(a_trav)
+                      assert a_resp.status_code == 302, f"Async traversal {bad_path} bypassed 2FA!"
+                      assert "script-src 'self'" in a_resp.headers.get("Content-Security-Policy", "")
 
               asyncio.run(_check_async_middleware())
               print("OK: SecurityPolicy, RequestContextMiddleware & Enforce2FAMiddleware (sync+async+CSP)")

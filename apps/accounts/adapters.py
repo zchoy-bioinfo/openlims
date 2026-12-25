@@ -2,32 +2,59 @@
 
 from __future__ import annotations
 
+import math
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
 
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.adapter import get_adapter as get_account_adapter
+from allauth.account.signals import user_logged_in
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django.apps import apps
+from django.dispatch import receiver
 from django.http import HttpRequest, HttpResponseForbidden
 
 from apps.accounts.models import Lab, Role, SecurityPolicy, SSOProviderConfig
 from apps.accounts.sso import apply_oidc_group_mappings
 
+_ASCII_DIGITS_RE = re.compile(r"[0-9]+")
+_MAX_AUTH_TIME_FUTURE_SKEW_SECONDS = 60
+_MISSING = object()
+
 
 def _resolve_provider_id(sociallogin: Any) -> str:
+    """Resolve provider_id across provider.app, account, and token.app; fail closed on mismatch."""
     provider = getattr(sociallogin, "provider", None)
     app = getattr(provider, "app", None)
-    provider_id = getattr(app, "provider_id", None)
-    if isinstance(provider_id, str) and provider_id.strip():
-        return provider_id.strip()
     account = getattr(sociallogin, "account", None)
-    account_provider = getattr(account, "provider", None)
-    if isinstance(account_provider, str) and account_provider.strip():
-        return account_provider.strip()
-    return ""
+    token = getattr(sociallogin, "token", None)
+    token_app = getattr(token, "app", None)
+
+    candidates = (
+        getattr(app, "provider_id", None),
+        getattr(account, "provider", None),
+        getattr(token_app, "provider_id", None),
+    )
+    resolved: list[str] = []
+    for raw in candidates:
+        if raw is None:
+            continue
+        if isinstance(raw, str):
+            stripped = raw.strip()
+            if stripped:
+                resolved.append(stripped)
+        else:
+            return ""
+
+    if not resolved:
+        return ""
+    unique_ids = set(resolved)
+    if len(unique_ids) > 1:
+        return ""
+    return resolved[0]
 
 
 def _extract_oidc_claims(sociallogin: Any) -> dict[str, Any]:
@@ -48,24 +75,56 @@ def _extract_auth_time(claims: Mapping[str, Any]) -> int:
     if isinstance(userinfo, Mapping):
         candidates.append(userinfo.get("auth_time"))
 
+    now = int(time.time())
+    max_allowed = now + _MAX_AUTH_TIME_FUTURE_SKEW_SECONDS
+
     for raw in candidates:
         if isinstance(raw, bool) or raw is None:
             continue
-        if isinstance(raw, (int, float)) and raw > 0:
-            return int(raw)
-        if isinstance(raw, str):
+        parsed: int | None = None
+        if isinstance(raw, (int, float)) and math.isfinite(raw) and raw > 0:
+            parsed = int(raw)
+        elif isinstance(raw, str):
             stripped = raw.strip()
-            if stripped.isdigit():
-                parsed = int(stripped, 10)
-                if parsed > 0:
-                    return parsed
+            if _ASCII_DIGITS_RE.fullmatch(stripped) is not None:
+                if len(stripped) > 20:
+                    return 0
+                candidate_int = int(stripped, 10)
+                if candidate_int > 0:
+                    parsed = candidate_int
+        if parsed is not None:
+            if parsed > max_allowed:
+                return 0
+            return parsed
 
-    return int(time.time())
+    return now
 
 
 def _record_oidc_auth_time(request: Any, claims: Mapping[str, Any]) -> None:
-    if request is not None and hasattr(request, "session"):
-        request.session["oidc_auth_time"] = _extract_auth_time(claims)
+    if request is None:
+        return
+    auth_time = _extract_auth_time(claims)
+    # Stash on the request object so allauth's logout() during authenticated re-auth cannot lose it.
+    request._openlims_oidc_auth_time = auth_time
+    if hasattr(request, "session"):
+        request.session["oidc_auth_time"] = auth_time
+
+
+@receiver(user_logged_in, dispatch_uid="openlims_persist_oidc_auth_time")
+def _persist_oidc_auth_time_on_login(
+    sender: Any,
+    request: Any,
+    user: Any,
+    **kwargs: Any,
+) -> None:
+    """Restore stashed oidc_auth_time into the post-login session after allauth rotates/flushes."""
+    if request is None or not hasattr(request, "session"):
+        return
+    auth_time = getattr(request, "_openlims_oidc_auth_time", _MISSING)
+    if auth_time is _MISSING:
+        return
+    delattr(request, "_openlims_oidc_auth_time")
+    request.session["oidc_auth_time"] = auth_time
 
 
 def _attach_default_role_and_lab(user: Any) -> None:
@@ -229,16 +288,6 @@ class OpenLIMSSocialAccountAdapter(DefaultSocialAccountAdapter):
         sociallogin: Any,
         form: Any = None,
     ) -> Any:
-        pending_user = getattr(sociallogin, "user", None)
-        if pending_user is not None and getattr(pending_user, "email", None):
-            pending_user.email = pending_user.email.strip().lower()
-
-        user = super().save_user(request, sociallogin, form=form)
-        _attach_default_role_and_lab(user)
-
-        claims = _extract_oidc_claims(sociallogin)
-        _record_oidc_auth_time(request, claims)
-
         provider_id = _resolve_provider_id(sociallogin)
         provider_cfg = (
             SSOProviderConfig.objects.filter(
@@ -248,7 +297,23 @@ class OpenLIMSSocialAccountAdapter(DefaultSocialAccountAdapter):
             if provider_id
             else None
         )
-        if provider_cfg is not None:
-            apply_oidc_group_mappings(user, provider_cfg, claims)
+        if provider_cfg is None:
+            _emit_login_failed_audit(
+                entity_type="SSOProviderConfig",
+                entity_id=provider_id or "unknown",
+                reason_code="provider_disabled",
+            )
+            raise ImmediateHttpResponse(HttpResponseForbidden("SSO provider is not enabled."))
+
+        pending_user = getattr(sociallogin, "user", None)
+        if pending_user is not None and getattr(pending_user, "email", None):
+            pending_user.email = pending_user.email.strip().lower()
+
+        user = super().save_user(request, sociallogin, form=form)
+        _attach_default_role_and_lab(user)
+
+        claims = _extract_oidc_claims(sociallogin)
+        _record_oidc_auth_time(request, claims)
+        apply_oidc_group_mappings(user, provider_cfg, claims)
 
         return user

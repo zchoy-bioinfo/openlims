@@ -27,6 +27,7 @@ def clear_permission_cache(user: Any) -> None:
 def _is_active_authenticated(user: Any) -> bool:
     return bool(
         user is not None
+        and getattr(user, "pk", None) is not None
         and getattr(user, "is_authenticated", False)
         and getattr(user, "is_active", False)
     )
@@ -109,7 +110,8 @@ def has_permission(
         return False
 
     if api_key is not None:
-        if getattr(api_key, "user_id", None) != user.pk:
+        key_owner_id = getattr(api_key, "user_id", None)
+        if key_owner_id is None or key_owner_id != user.pk:
             return False
         if getattr(api_key, "revoked_at", None) is not None:
             return False
@@ -146,26 +148,36 @@ def has_permission(
         if not user_lab_ids:
             return False
         if label_lower == "accounts.lab":
-            return obj.pk in user_lab_ids
+            obj_pk = getattr(obj, "pk", None)
+            return obj_pk is not None and obj_pk in user_lab_ids
         if label_lower == "accounts.user":
-            return bool(user_lab_ids.intersection(obj.labs.values_list("pk", flat=True)))
+            obj_pk = getattr(obj, "pk", None)
+            return obj_pk is not None and bool(
+                user_lab_ids.intersection(obj.labs.values_list("pk", flat=True))
+            )
         if hasattr(obj, "lab_id"):
             return obj.lab_id is not None and obj.lab_id in user_lab_ids
         return False
 
     if scope == PermissionScope.OWN.value:
         if label_lower == "accounts.user":
-            return obj.pk == user.pk
+            obj_pk = getattr(obj, "pk", None)
+            return obj_pk is not None and obj_pk == user.pk
         if label_lower == "accounts.apikey":
-            return obj.user_id == user.pk
+            owner_id = getattr(obj, "user_id", None)
+            return owner_id is not None and owner_id == user.pk
         if label_lower == "eln.experiment" or hasattr(obj, "author_id"):
-            return getattr(obj, "author_id", None) == user.pk
+            author_id = getattr(obj, "author_id", None)
+            return author_id is not None and author_id == user.pk
         if label_lower == "audit.auditevent" or hasattr(obj, "actor_id"):
-            return getattr(obj, "actor_id", None) == user.pk
+            actor_id = getattr(obj, "actor_id", None)
+            return actor_id is not None and actor_id == user.pk
         if hasattr(obj, "user_id"):
-            return obj.user_id == user.pk
+            obj_user_id = getattr(obj, "user_id", None)
+            return obj_user_id is not None and obj_user_id == user.pk
         if hasattr(obj, "created_by_id"):
-            return obj.created_by_id == user.pk
+            created_by_id = getattr(obj, "created_by_id", None)
+            return created_by_id is not None and created_by_id == user.pk
         return False
 
     return False
