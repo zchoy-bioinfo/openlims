@@ -818,6 +818,7 @@ jobs:
               # 11. rotate_encryption_keys on live PG16 dynamic model (>500 rows, NULL/'', corrupt)
               class RotationProbe(CustomDataMixin):
                   secret = enc_mod.EncryptedTextField(null=True, blank=True)
+                  nullable_json = enc_mod.EncryptedJSONField(null=True, blank=True)
 
                   class Meta:
                       app_label = "core"
@@ -836,9 +837,9 @@ jobs:
                   with connection.cursor() as cur:
                       cur.execute(
                           f"INSERT INTO {RotationProbe._meta.db_table} "
-                          "(custom_data, encrypted_data, schema_version, updated_at, secret) "
-                          "VALUES ('{}'::jsonb, NULL, 1, NOW(), NULL), "
-                          "('{}'::jsonb, '', 1, NOW(), '')"
+                          "(custom_data, encrypted_data, schema_version, updated_at, secret, nullable_json) "
+                          "VALUES ('{}'::jsonb, '', 1, NOW(), NULL, NULL), "
+                          "('{}'::jsonb, '', 1, NOW(), '', '')"
                       )
                   probe_row = RotationProbe.objects.order_by("id").first()
                   with connection.cursor() as cur:
