@@ -1,0 +1,537 @@
+=== PYTHON ===
+3.12.16 (main, Oct 26 2026, 02:48:44) [GCC 15.2.0]
+
+=== PACKAGE VERSIONS ===
+django==5.2.20
+djangorestframework==3.18.3
+drf-spectacular==0.30.0
+drf-spectacular-sidecar==2026.10.1
+django-filter==26.2
+django-allauth==65.23.3
+dj-database-url==3.2.0
+django-csp==4.0
+psycopg==3.3.11
+psycopg-binary==3.3.11
+psycopg-pool==3.3.4
+argon2-cffi==25.1.0
+whitenoise==6.12.0
+django-storages==1.14.6
+filetype==1.2.0
+cryptography==51.0.1
+gunicorn==27.0.1
+uvicorn==0.58.0
+uvicorn-worker==0.4.0
+starlette==1.11.2
+httpx==0.29.0
+jsonschema==4.26.0
+markdown==3.11.5
+nh3==0.3.8
+packaging==26.4
+mcp==1.30.0
+fido2==2.3.0
+pytest==9.2.0
+pytest-django==4.14.0
+pytest-asyncio==1.5.0
+factory-boy==3.3.3
+ruff==0.17.8
+
+=== PSYCOPG_POOL IMPORT CHECK ===
+psycopg_pool importable: 3.3.4
+
+=== TAILWIND v3.4.17 SHA256SUMS ===
+69b1378b8133192d7d2feb12a116fa12d035594f58db3eff215879e4ad8cf39b  ./tailwindcss-linux-arm64
+704e7d91afba6e1f630889afd0d7db36b4634e628512cc141d504a5beae28860  ./tailwindcss-linux-armv7
+7d24f7fa191d2193b78cd5f5a42a6093e14409521908529f42d80b11fde1f1d4  ./tailwindcss-linux-x64
+a1d0c7985759accca0bf12e51ac1dcbf0f6cf2fffb62e6e0f62d091c477a10a3  ./tailwindcss-macos-arm64
+6cbdad74be776c087ffa5e9a057512c54898f9fe8828d3362212dfe32fc933a3  ./tailwindcss-macos-x64
+76f516476784c00f1562160b5758e3d8f0e6c48957efb26b5b50fbdfd76aa382  ./tailwindcss-windows-arm64.exe
+67f1c5e3f5a03406a7bf5badf5ada09b79f3ae78ec43450c15f7e983068da346  ./tailwindcss-windows-x64.exe
+
+=== INFO: CheckConstraint.__init__ ===
+(self, *, name, condition=None, check=None, violation_error_code=None, violation_error_message=None)
+
+=== SOURCE: allauth.mfa.totp.internal.auth.TOTP ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/totp/internal/auth.py
+class TOTP:
+    def __init__(self, instance: Authenticator) -> None:
+        self.instance = instance
+
+    @classmethod
+    def activate(cls, user: AbstractBaseUser, secret: str) -> TOTP:
+        instance = Authenticator(
+            user=user,  # type:ignore[misc]
+            type=Authenticator.Type.TOTP,
+            data={"secret": encrypt(secret)},
+        )
+        instance.save()
+        return cls(instance)
+
+    def validate_code(self, code: str) -> bool:
+        if _is_insecure_bypass(code):
+            return True
+
+        secret = decrypt(self.instance.data["secret"])
+        valid = validate_totp_code(secret, code)
+        if not valid:
+            return False
+        return self._mark_code_used(code)
+
+    def _get_used_cache_key(self, code: str) -> str:
+        return f"allauth.mfa.totp.used?user={self.instance.user_id}&code={normalize_user_code(code)}"
+
+    def _mark_code_used(self, code: str) -> bool:
+        # A code remains valid for every counter in the tolerance window, so
+        # the used-code marker must cover the entire window.
+        timeout = app_settings.TOTP_PERIOD * (2 * app_settings.TOTP_TOLERANCE + 1)
+        return cache.add(self._get_used_cache_key(code), "y", timeout=timeout)
+
+
+=== SOURCE: allauth.account.reauthentication.did_recently_authenticate ===
+ERROR inspecting allauth.account.reauthentication.did_recently_authenticate: ModuleNotFoundError: No module named 'allauth.account.reauthentication'
+
+=== SOURCE: DefaultSocialAccountAdapter.list_apps ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def list_apps(
+        self, request: HttpRequest, provider=None, client_id=None
+    ) -> list[SocialApp]:
+        """SocialApp's can be setup in the database, or, via
+        `settings.SOCIALACCOUNT_PROVIDERS`.  This methods returns a uniform list
+        of all known apps matching the specified criteria, and blends both
+        (db/settings) sources of data.
+        """
+        # NOTE: Avoid loading models at top due to registry boot...
+        from allauth.socialaccount.models import SocialApp
+
+        # Map provider to the list of apps.
+        provider_to_apps: dict = {}
+
+        # First, populate it with the DB backed apps.
+        if request:
+            db_apps = SocialApp.objects.on_site(request)
+        else:
+            db_apps = SocialApp.objects.all()
+        if provider:
+            db_apps = db_apps.filter(Q(provider=provider) | Q(provider_id=provider))
+        if client_id:
+            db_apps = db_apps.filter(client_id=client_id)
+        for app in db_apps:
+            apps = provider_to_apps.setdefault(app.provider, [])
+            apps.append(app)
+
+        # Then, extend it with the settings backed apps.
+        settings_apps = _build_apps_from_settings(
+            provider=provider, client_id=client_id
+        )
+        for p, apps in settings_apps.items():
+            provider_to_apps.setdefault(p, []).extend(apps)
+
+        # Flatten the list of apps.
+        apps = []
+        for provider_apps in provider_to_apps.values():
+            apps.extend(provider_apps)
+        return apps
+
+
+=== SOURCE: DefaultSocialAccountAdapter.is_open_for_signup ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def is_open_for_signup(
+        self, request: HttpRequest, sociallogin: SocialLogin
+    ) -> bool:
+        """
+        Checks whether or not the site is open for signups.
+
+        Next to simply returning True/False you can also intervene the
+        regular flow by raising an ImmediateHttpResponse
+        """
+        return get_account_adapter(request).is_open_for_signup(request)
+
+
+=== SOURCE: allauth.mfa.utils ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/utils.py
+from __future__ import annotations
+
+from django.contrib.auth.base_user import AbstractBaseUser
+
+from allauth.mfa.adapter import get_adapter
+
+
+def encrypt(text: str) -> str:
+    return get_adapter().encrypt(text)
+
+
+def decrypt(encrypted_text: str) -> str:
+    return get_adapter().decrypt(encrypted_text)
+
+
+def is_mfa_enabled(user: AbstractBaseUser, types=None) -> bool:
+    return get_adapter().is_mfa_enabled(user, types=types)
+
+
+=== SOURCE: allauth.mfa.models.Authenticator ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/models.py
+class Authenticator(models.Model):
+    class Type(models.TextChoices):
+        RECOVERY_CODES = "recovery_codes", _("Recovery codes")
+        TOTP = "totp", _("TOTP Authenticator")
+        WEBAUTHN = "webauthn", _("WebAuthn")
+
+    objects = AuthenticatorManager()
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    type = models.CharField(max_length=20, choices=Type.choices)
+    data = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(
+                fields=["user", "type"],
+                name="unique_authenticator_type",
+                condition=Q(
+                    type__in=(
+                        "totp",
+                        "recovery_codes",
+                    )
+                ),
+            )
+        ]
+
+    def __str__(self) -> str:
+        if self.type == self.Type.WEBAUTHN:
+            return self.wrap().name
+        return self.get_type_display()
+
+    def wrap(self):
+        from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
+        from allauth.mfa.totp.internal.auth import TOTP
+        from allauth.mfa.webauthn.internal.auth import WebAuthn
+
+        return {
+            self.Type.TOTP: TOTP,
+            self.Type.RECOVERY_CODES: RecoveryCodes,
+            self.Type.WEBAUTHN: WebAuthn,
+        }[self.type](self)
+
+    def record_usage(self) -> None:
+        self.last_used_at = timezone.now()
+        self.save(update_fields=["last_used_at"])
+
+
+=== INFO: SocialApp fields ===
+socialtoken: ManyToOneRel (null=True, blank=None, max_length=None)
+id: AutoField (null=False, blank=True, max_length=None)
+provider: CharField (null=False, blank=False, max_length=30)
+provider_id: CharField (null=False, blank=True, max_length=200)
+name: CharField (null=False, blank=False, max_length=40)
+client_id: CharField (null=False, blank=False, max_length=191)
+secret: CharField (null=False, blank=True, max_length=191)
+key: CharField (null=False, blank=True, max_length=191)
+settings: JSONField (null=False, blank=True, max_length=None)
+
+=== INFO: allauth settings & sites requirement ===
+allauth.__version__=65.23.3
+django.contrib.sites installed=False
+acc.LOGIN_METHODS=frozenset({<LoginMethod.EMAIL: 'email'>})
+acc.SIGNUP_FIELDS={'email': {'required': True}}
+acc.USER_MODEL_USERNAME_FIELD=None
+acc.EMAIL_VERIFICATION=EmailVerificationMethod.OPTIONAL
+sa.APPS=MISSING
+sa.PROVIDERS={}
+SocialApp M2M sites field present=False
+DefaultSocialAccountAdapter methods=['authenticate_by_email', 'can_authenticate_by_email', 'deserialize_instance', 'error_messages', 'generate_state_param', 'get_app', 'get_connect_redirect_url', 'get_provider', 'get_requests_session', 'get_signup_form_initial_data', 'is_auto_signup_allowed', 'is_email_verified', 'is_open_for_signup', 'list_apps', 'list_providers', 'new_user', 'on_authentication_error', 'populate_user', 'pre_social_login', 'save_user', 'send_notification_mail', 'serialize_instance', 'validate_disconnect', 'validation_error']
+
+=== INFO: allauth.urls.urlpatterns ===
+<URLResolver <module 'allauth.account.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/urls.py'> (None:None) ''>
+<URLResolver <module 'allauth.mfa.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/urls.py'> (None:None) '2fa/'>
+<URLResolver <module 'allauth.socialaccount.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/urls.py'> (None:None) '3rdparty/'>
+<URLPattern 'social/login/cancelled/'>
+<URLPattern 'social/login/error/'>
+<URLPattern 'social/signup/'>
+<URLPattern 'social/connections/'>
+<URLResolver <URLResolver list> (None:None) 'oidc/'>
+
+=== INFO: allauth.account.urls.urlpatterns ===
+<URLPattern 'login/' [name='account_login']>
+<URLPattern 'logout/' [name='account_logout']>
+<URLPattern 'inactive/' [name='account_inactive']>
+<URLPattern 'signup/' [name='account_signup']>
+<URLPattern 'reauthenticate/' [name='account_reauthenticate']>
+<URLPattern 'reauthenticate/code/' [name='account_request_reauthentication_code']>
+<URLPattern 'reauthenticate/code/confirm/' [name='account_confirm_reauthentication_code']>
+<URLPattern 'email/' [name='account_email']>
+<URLPattern 'confirm-email/' [name='account_email_verification_sent']>
+<URLPattern 'password/change/' [name='account_change_password']>
+<URLPattern 'password/set/' [name='account_set_password']>
+<URLPattern 'password/reset/' [name='account_reset_password']>
+<URLPattern 'login/code/confirm/' [name='account_confirm_login_code']>
+<URLPattern '^confirm-email/(?P<key>[-:\w]+)/$' [name='account_confirm_email']>
+<URLPattern 'password/reset/key/done/' [name='account_reset_password_from_key_done']>
+<URLPattern '^password/reset/key/(?P<uidb36>[0-9A-Za-z]+)-(?P<key>.+)/$' [name='account_reset_password_from_key']>
+<URLPattern 'password/reset/done/' [name='account_reset_password_done']>
+
+=== INFO: allauth.mfa.urls.urlpatterns ===
+<URLResolver <module 'allauth.mfa.base.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/base/urls.py'> (None:None) ''>
+<URLResolver <module 'allauth.mfa.totp.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/totp/urls.py'> (None:None) 'totp/'>
+<URLResolver <module 'allauth.mfa.recovery_codes.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/recovery_codes/urls.py'> (None:None) 'recovery-codes/'>
+<URLResolver <module 'allauth.mfa.webauthn.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/webauthn/urls.py'> (None:None) 'webauthn/'>
+
+=== INFO: allauth.mfa.base.urls.urlpatterns ===
+<URLPattern '' [name='mfa_index']>
+<URLPattern 'authenticate/' [name='mfa_authenticate']>
+<URLPattern 'reauthenticate/' [name='mfa_reauthenticate']>
+
+=== INFO: allauth.mfa.totp.urls.urlpatterns ===
+<URLPattern 'activate/' [name='mfa_activate_totp']>
+<URLPattern 'deactivate/' [name='mfa_deactivate_totp']>
+
+=== INFO: allauth.mfa.webauthn.urls.urlpatterns ===
+<URLPattern '' [name='mfa_list_webauthn']>
+<URLPattern 'add/' [name='mfa_add_webauthn']>
+<URLPattern 'reauthenticate/' [name='mfa_reauthenticate_webauthn']>
+<URLResolver <URLPattern list> (None:None) 'keys/<int:pk>/'>
+
+=== INFO: LoginView.template_name ===
+account/login.html
+
+=== INFO: MFA base.views.IndexView ===
+<class 'allauth.mfa.base.views.IndexView'> template=mfa/index.html
+
+=== SOURCE: allauth.mfa.base.views.IndexView ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/base/views.py
+@method_decorator(login_required, name="dispatch")
+class IndexView(TemplateView):
+    template_name = f"mfa/index.{account_settings.TEMPLATE_EXTENSION}"
+
+    def get_context_data(self, **kwargs) -> dict:
+        ret = super().get_context_data(**kwargs)
+        authenticators: dict = {}
+        user = authenticated_user(self.request)
+        for auth in Authenticator.objects.filter(user_id=user.pk):
+            if auth.type == Authenticator.Type.WEBAUTHN:
+                auths = authenticators.setdefault(auth.type, [])
+                auths.append(auth.wrap())
+            else:
+                authenticators[auth.type] = auth.wrap()
+        ret["authenticators"] = authenticators
+        ret["MFA_SUPPORTED_TYPES"] = app_settings.SUPPORTED_TYPES
+        ret["MFA_RECOVERY_CODES_SHOW_ONCE"] = app_settings.RECOVERY_CODES_SHOW_ONCE
+        ret["is_mfa_enabled"] = is_mfa_enabled(authenticated_user(self.request))
+        return ret
+
+
+=== SOURCE: allauth.account.middleware.AccountMiddleware ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/middleware.py
+@sync_and_async_middleware
+def AccountMiddleware(get_response):
+    if iscoroutinefunction(get_response):
+
+        async def async_middleware(request: HttpRequest):
+            request.allauth = SimpleNamespace()  # type:ignore[attr-defined]
+            with context.request_context(request):
+                response = await get_response(request)
+                if _should_redirect_accounts(request, response):
+                    response = await _aredirect_accounts(request)
+                return response
+
+        middleware = async_middleware
+    else:
+
+        def sync_middleware(request: HttpRequest):
+            request.allauth = SimpleNamespace()  # type:ignore[attr-defined]
+            with context.request_context(request):
+                response = get_response(request)
+                if _should_redirect_accounts(request, response):
+                    response = _redirect_accounts(request)
+                return response
+
+        middleware = sync_middleware
+
+    def process_exception(request: HttpRequest, exception):
+        if isinstance(exception, ImmediateHttpResponse):
+            return exception.response
+        elif isinstance(exception, ReauthenticationRequired):
+            return _handle_reauthentication_required(request)
+
+    middleware.process_exception = process_exception
+    return middleware
+
+
+=== SOURCE: csp.middleware.CSPMiddleware ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/csp/middleware.py
+class CSPMiddleware(MiddlewareMixin):
+    """
+    Implements the Content-Security-Policy response header, which
+    conforming user-agents can use to restrict the permitted sources
+    of various content.
+
+    See http://www.w3.org/TR/CSP/
+
+    Can be customised by subclassing and extending the get_policy_parts method.
+    """
+
+    def _make_nonce(self, request: HttpRequest) -> str:
+        # Ensure that any subsequent calls to request.csp_nonce return the same value
+        stored_nonce = getattr(request, "_csp_nonce", None)
+        if isinstance(stored_nonce, str):
+            return stored_nonce
+        nonce = base64.b64encode(os.urandom(16)).decode("ascii")
+        setattr(request, "_csp_nonce", nonce)
+        return nonce
+
+    @staticmethod
+    def _csp_nonce_post_response() -> None:
+        raise CSPNonceError(
+            "The 'csp_nonce' attribute is not available after the CSP header has been written. Consider adjusting your MIDDLEWARE order."
+        )
+
+    def process_request(self, request: HttpRequest) -> None:
+        nonce = partial(self._make_nonce, request)
+        setattr(request, "csp_nonce", CheckableLazyObject(nonce))
+
+    def process_response(self, request: HttpRequest, response: HttpResponseBase) -> HttpResponseBase:
+        # Check for debug view
+        exempted_debug_codes = (
+            http_client.INTERNAL_SERVER_ERROR,
+            http_client.NOT_FOUND,
+        )
+        if response.status_code in exempted_debug_codes and settings.DEBUG:
+            return response
+
+        policy_parts = self.get_policy_parts(request=request, response=response)
+        csp = build_policy(**asdict(policy_parts))
+        if csp:
+            # Only set header if not already set and not an excluded prefix and not exempted.
+            is_not_exempt = getattr(response, "_csp_exempt", False) is False
+            no_header = HEADER not in response
+            policy = getattr(settings, "CONTENT_SECURITY_POLICY", None) or {}
+            prefixes = policy.get("EXCLUDE_URL_PREFIXES", None) or ()
+            is_not_excluded = not request.path_info.startswith(tuple(prefixes))
+            if no_header and is_not_exempt and is_not_excluded:
+                response[HEADER] = csp
+
+        policy_parts_ro = self.get_policy_parts(request=request, response=response, report_only=True)
+        csp_ro = build_policy(**asdict(policy_parts_ro), report_only=True)
+        if csp_ro:
+            # Only set header if not already set and not an excluded prefix and not exempted.
+            is_not_exempt = getattr(response, "_csp_exempt_ro", False) is False
+            no_header = HEADER_REPORT_ONLY not in response
+            policy = getattr(settings, "CONTENT_SECURITY_POLICY_REPORT_ONLY", None) or {}
+            prefixes = policy.get("EXCLUDE_URL_PREFIXES", None) or ()
+            is_not_excluded = not request.path_info.startswith(tuple(prefixes))
+            if no_header and is_not_exempt and is_not_excluded:
+                response[HEADER_REPORT_ONLY] = csp_ro
+
+        # Once we've written the header, accessing the `request.csp_nonce` will no longer trigger
+        # the nonce to be added to the header. Instead we throw an error here to catch this since
+        # this has security implications.
+        if getattr(request, "_csp_nonce", None) is None:
+            setattr(request, "csp_nonce", CheckableLazyObject(self._csp_nonce_post_response))
+
+        return response
+
+    def build_policy(self, request: HttpRequest, response: HttpResponseBase) -> str:
+        warnings.warn("deprecated in favor of get_policy_parts", DeprecationWarning)
+        policy_parts = self.get_policy_parts(request=request, response=response, report_only=False)
+        return build_policy(**asdict(policy_parts))
+
+    def build_policy_ro(self, request: HttpRequest, response: HttpResponseBase) -> str:
+        warnings.warn("deprecated in favor of get_policy_parts", DeprecationWarning)
+        policy_parts_ro = self.get_policy_parts(request=request, response=response, report_only=True)
+        return build_policy(**asdict(policy_parts_ro), report_only=True)
+
+    def get_policy_parts(
+        self,
+        request: HttpRequest,
+        response: HttpResponseBase,
+        report_only: bool = False,
+    ) -> PolicyParts:
+        if report_only:
+            config = getattr(response, "_csp_config_ro", None)
+            update = getattr(response, "_csp_update_ro", None)
+            replace = getattr(response, "_csp_replace_ro", None)
+        else:
+            config = getattr(response, "_csp_config", None)
+            update = getattr(response, "_csp_update", None)
+            replace = getattr(response, "_csp_replace", None)
+
+        nonce = getattr(request, "_csp_nonce", None)
+
+        return PolicyParts(config, update, replace, nonce)
+
+
+=== INFO: allauth.account.app_settings source check ===
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/app_settings.py
+
+=== SOURCE: allauth.account.adapter.DefaultAccountAdapter.is_open_for_signup ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/adapter.py
+    def is_open_for_signup(self, request: HttpRequest) -> bool:
+        """
+        Checks whether or not the site is open for signups.
+
+        Next to simply returning True/False you can also intervene the
+        regular flow by raising an ImmediateHttpResponse
+        """
+        return app_settings.SIGNUP_ENABLED
+
+
+=== INFO: allauth.socialaccount.providers.openid_connect ===
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/providers/openid_connect/provider.py
+
+=== INFO: allauth.socialaccount.models.SocialAccount fields ===
+socialtoken: ManyToOneRel
+id: AutoField
+user: ForeignKey
+provider: CharField
+uid: CharField
+last_login: DateTimeField
+date_joined: DateTimeField
+extra_data: JSONField
+
+=== INFO: allauth.mfa.app_settings ===
+['_T']
+
+=== INFO: allauth.mfa.models.Authenticator.Type ===
+[Authenticator.Type.RECOVERY_CODES, Authenticator.Type.TOTP, Authenticator.Type.WEBAUTHN]
+
+=== INFO: django.allauth site check in list_apps ===
+class SocialAppManager(models.Manager):
+    def on_site(self, request: HttpRequest):
+        if allauth.app_settings.SITES_ENABLED:
+            site = get_current_site(request)
+            return self.filter(sites__id=site.id)  # type:ignore[union-attr]
+        return self.all()
+
+
+=== SETTINGS VALIDATION CHECKS ===
+OK: build.py loaded cleanly with dirty ambient env and ALLOWED_HOSTS=[]
+OK: base.py rejected SQLite: OpenLIMS requires PostgreSQL ('django.db.backends.postgresql'); set DATABASE_URL to a postgres:// connection string.
+OK: base.py rejected pool='0': OPENLIMS_DB_POOL_MAX_SIZE must be >= 1.
+OK: base.py rejected pool='-1': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='abc': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='+10': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='1_0': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected upload='0': OPENLIMS_MAX_UPLOAD_BYTES must be >= 1.
+OK: base.py rejected upload='-5': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='bad': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='+1': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='1_0': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload > lab: OPENLIMS_MAX_UPLOAD_BYTES must not exceed OPENLIMS_MAX_LAB_STORAGE_BYTES.
+OK: base.py pool, media root fallback, upload defaults, ACCOUNT_USER_MODEL_USERNAME_FIELD=None
+OK: production.py rejected missing SECRET_KEY: SECRET_KEY environment variable is required in production.
+OK: production.py rejected short SECRET_KEY: SECRET_KEY must be at least 50 characters long in production.
+OK: production.py rejected django-insecure SECRET_KEY: SECRET_KEY must not use a 'django-insecure-' development key in production.
+OK: production.py rejected empty ALLOWED_HOSTS: OPENLIMS_ALLOWED_HOSTS (or ALLOWED_HOSTS) must define at least one host in production.
+OK: production.py rejected wildcard ALLOWED_HOSTS: Wildcard '*' is not permitted in ALLOWED_HOSTS when DEBUG=False.
+OK: production.py rejected missing OPENLIMS_ENCRYPTION_KEYS: OPENLIMS_ENCRYPTION_KEYS must define at least one valid Fernet key.
+OK: production.py rejected empty key entry: OPENLIMS_ENCRYPTION_KEYS must not contain empty comma-separated entries.
+OK: production.py rejected malformed Fernet key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected std b64 (+/) key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected junk-wrapped key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected extra padding key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected non-canonical pad bits: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected embedded space key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected invalid OPENLIMS_LOG_LEVEL: OPENLIMS_LOG_LEVEL must be one of CRITICAL, DEBUG, ERROR, INFO, WARNING.
+OK: production.py loaded cleanly with valid env and \Z exempts
+OK: openlims.settings.development stripped whitespace SECRET_KEY and applied DEBUG=True fallback
+OK: openlims.settings.test stripped whitespace SECRET_KEY and applied DEBUG=True fallback
