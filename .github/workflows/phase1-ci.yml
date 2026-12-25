@@ -916,12 +916,12 @@ jobs:
                           raise AssertionError("Expected CommandError for malformed key")
 
                   # Corrupt ciphertext on row 2 fails non-zero and rolls back batch (row 1 stays on key2)
-                  second_row = RotationProbe.objects.order_by("id")[1]
+                  second_row_id = RotationProbe.objects.order_by("id").values_list("id", flat=True)[1]
                   with connection.cursor() as cur:
                       cur.execute(
                           f"UPDATE {RotationProbe._meta.db_table} SET secret = 'corrupted!!!' "
                           "WHERE id = %s",
-                          [second_row.id],
+                          [second_row_id],
                       )
                   with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key3, key2]):
                       try:
