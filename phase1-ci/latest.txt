@@ -1,4 +1,4 @@
-=== PHASE 1 CI RUN 51810958810 (scope=m3-accounts, sha=263ecca52074cbd82d4d2f9fa5c5f26e5f5612cb) ===
+=== PHASE 1 CI RUN 51811507622 (scope=m3-accounts, sha=7b4befdc3a45d585d15467b880558d643e104c67) ===
 Requirement already satisfied: pip in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (26.3.1)
 Obtaining file:///home/runner/work/openlims/openlims
   Installing build dependencies: started
@@ -7,7 +7,7 @@ Obtaining file:///home/runner/work/openlims/openlims
   Checking if build backend supports build_editable: finished with status 'done'
   Getting requirements to build editable: started
   Getting requirements to build editable: finished with status 'done'
-  /tmp/pip-build-env-kbg9x7xh/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-ghjen1dl/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -23,7 +23,7 @@ Obtaining file:///home/runner/work/openlims/openlims
     corresp(dist, value, root_dir)
   Preparing editable metadata (pyproject.toml): started
   Preparing editable metadata (pyproject.toml): finished with status 'done'
-  /tmp/pip-build-env-kbg9x7xh/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-ghjen1dl/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -286,7 +286,7 @@ Using cached pycparser-3.12-py3-none-any.whl (62 kB)
 Building wheels for collected packages: openlims
   Building editable for openlims (pyproject.toml): started
   Building editable for openlims (pyproject.toml): finished with status 'done'
-  /tmp/pip-build-env-kbg9x7xh/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-ghjen1dl/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -300,7 +300,7 @@ Building wheels for collected packages: openlims
   
   !!
     corresp(dist, value, root_dir)
-  /tmp/pip-build-env-kbg9x7xh/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
+  /tmp/pip-build-env-ghjen1dl/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
   !!
   
           ********************************************************************************
@@ -310,8 +310,8 @@ Building wheels for collected packages: openlims
   
   !!
     with strategy, WheelFile(wheel_path, "w") as wheel_obj:
-  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=3d8568ac155259ddad902d66d7edf774add4ca9e466964d716d92a5431fd2bab
-  Stored in directory: /tmp/pip-ephem-wheel-cache-7sk_7pu6/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
+  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=d4aacf0e14870dc7687027929e0e55b572b9be577020101e3a59afbf53cb2e8e
+  Stored in directory: /tmp/pip-ephem-wheel-cache-ztfoh75t/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
 Successfully built openlims
 Installing collected packages: filetype, whitenoise, urllib3, uritemplate, typing-extensions, sqlparse, ruff, rpds-py, qrcode, PyYAML, python-multipart, python-dotenv, pyjwt, pygments, pycparser, pyasn1, psycopg-binary, protobuf, pluggy, packaging, oauthlib, nh3, markdown, iniconfig, inflection, idna, httpx-sse, h11, gunicorn, google-crc32c, Faker, click, charset_normalizer, certifi, attrs, asgiref, annotated-types, uvicorn, typing-inspection, requests, referencing, pytest, pydantic-core, pyasn1-modules, psycopg-pool, psycopg, proto-plus, opentelemetry-api, httpcore, googleapis-common-protos, google-resumable-media, factory-boy, django, cffi, anyio, uvicorn-worker, starlette, pytest-django, pytest-asyncio, pydantic, jsonschema-specifications, httpx, drf-spectacular-sidecar, djangorestframework, django-storages, django-filter, django-csp, django-allauth, dj-database-url, cryptography, argon2-cffi-bindings, sse-starlette, pydantic-settings, jsonschema, google-auth, fido2, argon2-cffi, mcp, google-api-core, drf-spectacular, google-cloud-core, google-cloud-storage, openlims
 
@@ -420,5 +420,5 @@ OK: OpenLIMSAccountAdapter, OpenLIMSSocialAccountAdapter & apply_oidc_group_mapp
 OK: get_effective_permissions, has_permission & API-key-before-superadmin
 OK: APIKey format, constant-time, throttling, MCP/expiry/revocation & validation
 Traceback (most recent call last):
-  File "<stdin>", line 1235, in <module>
-AssertionError: Expected no audit for duplicate unchanged roles, got [{'actor': <User: admin@example.org>, 'action': 'ROLE_CHANGE', 'entity_type': 'User', 'entity_id': '517', 'changes': {'roles': {'old': ['lab_member', 'supervisor'], 'new': ['lab_member']}}, 'reason': ''}]
+  File "<stdin>", line 1276, in <module>
+AssertionError: Unexpected race exceptions: ['ok', PermissionDenied('An active authenticated actor is required.')]
