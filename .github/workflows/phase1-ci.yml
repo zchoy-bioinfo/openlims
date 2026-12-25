@@ -279,18 +279,9 @@ jobs:
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
           echo "=== TAILWIND DIFF CHECK ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           curl -fsSL \
-            https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/sha256sums.txt \
-            -o "$DL_DIR/sha256sums.txt"
-          curl -fsSL \
             https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64 \
             -o "$DL_DIR/tailwindcss-linux-x64"
-          EXPECTED_TW_LINE="$(grep -E '^[0-9a-f]{64}  (\./)?tailwindcss-linux-x64$' "$DL_DIR/sha256sums.txt" || true)"
-          if [ -z "$EXPECTED_TW_LINE" ]; then
-            echo "ERROR: tailwindcss-linux-x64 entry not found in official sha256sums.txt" >&2
-            exit 1
-          fi
-          EXPECTED_TW_SHA="$(printf '%s\n' "$EXPECTED_TW_LINE" | awk '{print $1}')"
-          echo "${EXPECTED_TW_SHA}  $DL_DIR/tailwindcss-linux-x64" | sha256sum -c -
+          echo "7d24f7fa191d2193b78cd5f5a42a6093e14409521908529f42d80b11fde1f1d4  $DL_DIR/tailwindcss-linux-x64" | sha256sum -c -
           chmod +x "$DL_DIR/tailwindcss-linux-x64"
           "$DL_DIR/tailwindcss-linux-x64" -i static/css/input.css -o "$DL_DIR/tailwind.check.css" --minify
           diff -u static/css/tailwind.css "$DL_DIR/tailwind.check.css" 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt

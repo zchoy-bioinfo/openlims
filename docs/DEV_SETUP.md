@@ -42,20 +42,23 @@ Download the pinned standalone Tailwind CSS CLI (`v3.4.17`) and build `static/cs
 ```bash
 mkdir -p bin static/vendor static/css
 curl -fsSL https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64 -o ./bin/tailwindcss
+echo "7d24f7fa191d2193b78cd5f5a42a6093e14409521908529f42d80b11fde1f1d4  ./bin/tailwindcss" | sha256sum -c -
 chmod +x ./bin/tailwindcss
 ./bin/tailwindcss -i static/css/input.css -o static/css/tailwind.css --minify
 ```
 
-(On macOS Apple Silicon, replace `tailwindcss-linux-x64` with `tailwindcss-macos-arm64`.)
+(On macOS Apple Silicon, replace `tailwindcss-linux-x64` with `tailwindcss-macos-arm64`, SHA-256 `a1d0c7985759accca0bf12e51ac1dcbf0f6cf2fffb62e6e0f62d091c477a10a3`.)
 
-Download the pinned, CSP-safe vendored JavaScript assets:
+Download the pinned, CSP-safe vendored JavaScript assets and verify their SHA-256 checksums:
 
 ```bash
 # HTMX v2.0.3
 curl -fsSL https://unpkg.com/htmx.org@2.0.3/dist/htmx.min.js -o static/vendor/htmx.min.js
+echo "491955cd1810747d7d7b9ccb936400afb760e06d25d53e4572b64b6563b2784e  static/vendor/htmx.min.js" | sha256sum -c -
 
 # Alpine.js CSP build v3.14.8
 curl -fsSL https://cdn.jsdelivr.net/npm/@alpinejs/csp@3.14.8/dist/cdn.min.js -o static/vendor/alpine-csp.min.js
+echo "c98f46291087f0f93c9cdefb682d120fe1d2b3dcb649de83cfc1ad5b1fac58e4  static/vendor/alpine-csp.min.js" | sha256sum -c -
 ```
 
 In GitHub Actions environments without direct local CDN egress, run the manual `sync-assets.yml` workflow (`.github/workflows/sync-assets.yml`) to rebuild `static/css/tailwind.css` and download both vendored JS files cleanly.
