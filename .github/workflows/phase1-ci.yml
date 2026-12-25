@@ -320,7 +320,7 @@ jobs:
           import os
           import re
           import sys
-          from urllib.parse import urlsplit
+          from urllib.parse import quote, unquote, urlsplit
 
           src, dst, secret_file = sys.argv[1], sys.argv[2], sys.argv[3]
           with open(src, "r", encoding="utf-8", errors="replace") as f:
@@ -329,22 +329,44 @@ jobs:
           literals = []
           for name in ("GITHUB_TOKEN", "SECRET_KEY", "DJANGO_SUPERUSER_PASSWORD", "FERNET_KEY"):
               val = os.environ.get(name, "")
-              if val:
+              if val and val.strip():
                   literals.append(val)
-                  if val.strip() and val.strip() != val:
-                      literals.append(val.strip())
+                  stripped = val.strip()
+                  if stripped != val:
+                      literals.append(stripped)
           enc_keys = os.environ.get("OPENLIMS_ENCRYPTION_KEYS", "")
-          if enc_keys:
-              literals.append(enc_keys)
-              literals.extend(p.strip() for p in enc_keys.split(",") if p.strip())
+          if enc_keys and enc_keys.strip():
+              parts = [p.strip() for p in enc_keys.split(",") if p.strip()]
+              if parts:
+                  literals.append(enc_keys)
+                  if enc_keys.strip() != enc_keys:
+                      literals.append(enc_keys.strip())
+                  literals.extend(parts)
           gh_tok = os.environ.get("GITHUB_TOKEN", "")
-          if gh_tok:
+          if gh_tok and gh_tok.strip():
               literals.append(base64.b64encode(f"x-access-token:{gh_tok}".encode()).decode("ascii"))
+              if gh_tok.strip() != gh_tok:
+                  literals.append(base64.b64encode(f"x-access-token:{gh_tok.strip()}".encode()).decode("ascii"))
           db_url = os.environ.get("DATABASE_URL", "")
-          if db_url:
-              pw = urlsplit(db_url).password
-              if pw and pw != "openlims" and len(pw) >= 4:
-                  literals.append(pw)
+          if db_url and db_url.strip():
+              raw_pws = []
+              m_db = re.match(
+                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:(.+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#]|$)""",
+                  db_url.strip(),
+              )
+              if m_db:
+                  raw_pws.append(m_db.group(1))
+              else:
+                  try:
+                      pw = urlsplit(db_url.strip()).password
+                      if pw:
+                          raw_pws.append(pw)
+                  except ValueError:
+                      pass
+              for pw in raw_pws:
+                  for cand in (pw, unquote(pw), quote(pw, safe="")):
+                      if cand and cand.strip() and len(cand) >= 1 and cand != "openlims":
+                          literals.append(cand)
           if os.path.isfile(secret_file):
               with open(secret_file, "r", encoding="utf-8") as sf:
                   for line in sf:
@@ -355,11 +377,21 @@ jobs:
               text = text.replace(secret, "[REDACTED]")
 
           for rx, repl in [
+              (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)"), "[REDACTED]"),
               (re.compile(r"(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
-              (re.compile(r"(?i)(authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?\S+"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)(x-access-token:)[^\s@]+"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)(postgres(?:ql)?://[^:@/\s]+:)([^@/\s]+)(@)"), r"\1[REDACTED]\3"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.\r?\n[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:(?:[ \t]*|[ \t]*\r?\n[ \t]*))(?:basic|bearer|token)(?:[ \t]+|[ \t]*\r?\n[ \t]*)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[A-Za-z0-9_.-]+={0,2}(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)(x-access-token(?::|%3a|[ \t]+)[ \t]*)[^\s@&"']+"""), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)([^\s"']+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][^\s"']*)?)"""), r"\1[REDACTED]\3"),
           ]:
               text = rx.sub(repl, text)
 
@@ -397,17 +429,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          set +e
-          set -uo pipefail
+          set -euo pipefail
           if [ ! -f /tmp/ci-logs-in/phase1-ci.txt ]; then
             echo "No CI log artifact found; skipping publish."
             exit 0
           fi
           LOG_WORK="$(mktemp -d)"
           ERR_FILE="$(mktemp)"
+          ERR_SCRUB="$(mktemp)"
           ASKPASS="$(mktemp)"
           SCRUBBED_IN="$(mktemp)"
-          trap 'rm -rf "$LOG_WORK" "$ERR_FILE" "$ASKPASS" "$SCRUBBED_IN" /tmp/ci-logs-in' EXIT
+          trap 'rm -rf "$LOG_WORK" "$ERR_FILE" "$ERR_SCRUB" "$ASKPASS" "$SCRUBBED_IN" /tmp/ci-logs-in' EXIT
 
           scrub_file() {
             python - "$1" "$2" <<'PY'
@@ -415,7 +447,7 @@ jobs:
           import os
           import re
           import sys
-          from urllib.parse import urlsplit
+          from urllib.parse import quote, unquote, urlsplit
 
           src, dst = sys.argv[1], sys.argv[2]
           with open(src, "r", encoding="utf-8", errors="replace") as f:
@@ -424,25 +456,63 @@ jobs:
           literals = []
           for name in ("GITHUB_TOKEN", "SECRET_KEY", "DJANGO_SUPERUSER_PASSWORD", "FERNET_KEY"):
               val = os.environ.get(name, "")
-              if val:
+              if val and val.strip():
                   literals.append(val)
+                  stripped = val.strip()
+                  if stripped != val:
+                      literals.append(stripped)
+          enc_keys = os.environ.get("OPENLIMS_ENCRYPTION_KEYS", "")
+          if enc_keys and enc_keys.strip():
+              parts = [p.strip() for p in enc_keys.split(",") if p.strip()]
+              if parts:
+                  literals.append(enc_keys)
+                  if enc_keys.strip() != enc_keys:
+                      literals.append(enc_keys.strip())
+                  literals.extend(parts)
           gh_tok = os.environ.get("GITHUB_TOKEN", "")
-          if gh_tok:
+          if gh_tok and gh_tok.strip():
               literals.append(base64.b64encode(f"x-access-token:{gh_tok}".encode()).decode("ascii"))
+              if gh_tok.strip() != gh_tok:
+                  literals.append(base64.b64encode(f"x-access-token:{gh_tok.strip()}".encode()).decode("ascii"))
           db_url = os.environ.get("DATABASE_URL", "")
-          if db_url:
-              pw = urlsplit(db_url).password
-              if pw and pw != "openlims" and len(pw) >= 4:
-                  literals.append(pw)
+          if db_url and db_url.strip():
+              raw_pws = []
+              m_db = re.match(
+                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:(.+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#]|$)""",
+                  db_url.strip(),
+              )
+              if m_db:
+                  raw_pws.append(m_db.group(1))
+              else:
+                  try:
+                      pw = urlsplit(db_url.strip()).password
+                      if pw:
+                          raw_pws.append(pw)
+                  except ValueError:
+                      pass
+              for pw in raw_pws:
+                  for cand in (pw, unquote(pw), quote(pw, safe="")):
+                      if cand and cand.strip() and len(cand) >= 1 and cand != "openlims":
+                          literals.append(cand)
           for secret in sorted(set(literals), key=len, reverse=True):
               text = text.replace(secret, "[REDACTED]")
 
           for rx, repl in [
+              (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)"), "[REDACTED]"),
               (re.compile(r"(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
-              (re.compile(r"(?i)(authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?\S+"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)(x-access-token:)[^\s@]+"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)(postgres(?:ql)?://[^:@/\s]+:)([^@/\s]+)(@)"), r"\1[REDACTED]\3"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.\r?\n[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:(?:[ \t]*|[ \t]*\r?\n[ \t]*))(?:basic|bearer|token)(?:[ \t]+|[ \t]*\r?\n[ \t]*)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[A-Za-z0-9_.-]+={0,2}(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)(x-access-token(?::|%3a|[ \t]+)[ \t]*)[^\s@&"']+"""), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)([^\s"']+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][^\s"']*)?)"""), r"\1[REDACTED]\3"),
           ]:
               text = rx.sub(repl, text)
 
@@ -462,42 +532,101 @@ jobs:
           esac
           SH
 
-          {
+          PUSHED=0
+          LAST_MSG=""
+          for attempt in 1 2 3; do
+            ATTEMPT_WORK="$(mktemp -d "${LOG_WORK}/attempt.XXXXXX")"
+            git -C "$ATTEMPT_WORK" init -q -b ci-logs
+            git -C "$ATTEMPT_WORK" config user.name "github-actions[bot]"
+            git -C "$ATTEMPT_WORK" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$ATTEMPT_WORK" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+            : > "$ERR_FILE"
+            set +e
+            GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 \
+              git -C "$ATTEMPT_WORK" -c credential.helper= ls-remote --exit-code --heads origin refs/heads/ci-logs \
+              >"$ERR_FILE" 2>&1
+            LS_RC=$?
             set -e
-            git -C "$LOG_WORK" init -b ci-logs
-            git -C "$LOG_WORK" config user.name "github-actions[bot]"
-            git -C "$LOG_WORK" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git -C "$LOG_WORK" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-            PUSHED=0
-            for attempt in 1 2 3; do
-              if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$LOG_WORK" -c credential.helper= fetch --depth=1 origin ci-logs; then
-                git -C "$LOG_WORK" reset --hard FETCH_HEAD
-              fi
-              mkdir -p "$LOG_WORK/phase1-ci"
-              cp "$SCRUBBED_IN" "$LOG_WORK/phase1-ci/latest.txt"
-              cp "$SCRUBBED_IN" "$LOG_WORK/phase1-ci/run-${GITHUB_RUN_ID}.txt"
-              git -C "$LOG_WORK" add phase1-ci/latest.txt "phase1-ci/run-${GITHUB_RUN_ID}.txt"
-              if git -C "$LOG_WORK" diff --cached --quiet; then
-                echo "ci-logs already up to date; nothing to commit."
-                PUSHED=1
-                break
-              fi
-              git -C "$LOG_WORK" commit -m "ci(logs): store phase1-ci output for run ${GITHUB_RUN_ID} [skip ci]"
-              if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$LOG_WORK" -c credential.helper= push origin HEAD:refs/heads/ci-logs; then
-                PUSHED=1
-                break
-              fi
-              echo "ci-logs push conflict on attempt ${attempt}; retrying..." >&2
-              sleep 2
-            done
-            test "$PUSHED" -eq 1
-          } 2>&1 | tee "$ERR_FILE"
-          RC=${PIPESTATUS[0]}
-          if [ "$RC" -ne 0 ]; then
-            ERR_SCRUB="$(mktemp)"
             scrub_file "$ERR_FILE" "$ERR_SCRUB"
-            MSG="$(tail -n 10 "$ERR_SCRUB" | tr '\n' ' ')"
-            rm -f "$ERR_SCRUB"
-            echo "::error::ci-logs publish failed (exit ${RC}): ${MSG}"
-            exit "$RC"
+
+            FETCH_OK=0
+            if [ "$LS_RC" -eq 0 ]; then
+              : > "$ERR_FILE"
+              set +e
+              GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 \
+                git -C "$ATTEMPT_WORK" -c credential.helper= fetch --depth=1 origin ci-logs \
+                >"$ERR_FILE" 2>&1
+              FETCH_RC=$?
+              set -e
+              scrub_file "$ERR_FILE" "$ERR_SCRUB"
+              if [ -s "$ERR_SCRUB" ]; then
+                cat "$ERR_SCRUB"
+              fi
+              if [ "$FETCH_RC" -ne 0 ]; then
+                LAST_MSG="$(tail -n 10 "$ERR_SCRUB" | tr '\r\n' '  ')"
+                echo "ci-logs fetch failed on attempt ${attempt} (exit ${FETCH_RC}); retrying..." >&2
+                rm -rf "$ATTEMPT_WORK"
+                if [ "$attempt" -lt 3 ]; then
+                  sleep 2
+                fi
+                continue
+              fi
+              git -C "$ATTEMPT_WORK" reset -q --hard FETCH_HEAD
+              FETCH_OK=1
+            elif [ "$LS_RC" -eq 2 ]; then
+              if [ -s "$ERR_SCRUB" ]; then
+                cat "$ERR_SCRUB"
+              fi
+              echo "ci-logs branch does not exist yet; creating orphan root commit."
+            else
+              if [ -s "$ERR_SCRUB" ]; then
+                cat "$ERR_SCRUB"
+              fi
+              LAST_MSG="$(tail -n 10 "$ERR_SCRUB" | tr '\r\n' '  ')"
+              echo "ci-logs ls-remote failed on attempt ${attempt} (exit ${LS_RC}); retrying..." >&2
+              rm -rf "$ATTEMPT_WORK"
+              if [ "$attempt" -lt 3 ]; then
+                sleep 2
+              fi
+              continue
+            fi
+
+            mkdir -p "${ATTEMPT_WORK}/phase1-ci"
+            cp "$SCRUBBED_IN" "${ATTEMPT_WORK}/phase1-ci/latest.txt"
+            cp "$SCRUBBED_IN" "${ATTEMPT_WORK}/phase1-ci/run-${GITHUB_RUN_ID}.txt"
+            git -C "$ATTEMPT_WORK" add phase1-ci/latest.txt "phase1-ci/run-${GITHUB_RUN_ID}.txt"
+            if [ "$FETCH_OK" -eq 1 ] && git -C "$ATTEMPT_WORK" diff --cached --quiet FETCH_HEAD --; then
+              echo "ci-logs already up to date; nothing to commit."
+              PUSHED=1
+              rm -rf "$ATTEMPT_WORK"
+              break
+            fi
+            git -C "$ATTEMPT_WORK" commit -m "ci(logs): store phase1-ci output for run ${GITHUB_RUN_ID} [skip ci]"
+            : > "$ERR_FILE"
+            set +e
+            GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 \
+              git -C "$ATTEMPT_WORK" -c credential.helper= push origin HEAD:refs/heads/ci-logs \
+              >"$ERR_FILE" 2>&1
+            PUSH_RC=$?
+            set -e
+            scrub_file "$ERR_FILE" "$ERR_SCRUB"
+            if [ -s "$ERR_SCRUB" ]; then
+              cat "$ERR_SCRUB"
+            fi
+            if [ "$PUSH_RC" -eq 0 ]; then
+              PUSHED=1
+              rm -rf "$ATTEMPT_WORK"
+              break
+            fi
+            LAST_MSG="$(tail -n 10 "$ERR_SCRUB" | tr '\r\n' '  ')"
+            echo "ci-logs push conflict on attempt ${attempt} (exit ${PUSH_RC}); retrying..." >&2
+            rm -rf "$ATTEMPT_WORK"
+            if [ "$attempt" -lt 3 ]; then
+              sleep 2
+            fi
+          done
+          if [ "$PUSHED" -ne 1 ]; then
+            echo "::error::ci-logs publish failed after 3 attempts: ${LAST_MSG}"
+            exit 1
           fi
