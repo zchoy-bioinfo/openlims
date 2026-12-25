@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: Test scope to execute (m1 runs standalone foundation checks; m2/m3/m4/full require apps/core, apps/accounts, apps/audit, apps/ui)
+        description: Test scope to execute (m1/m2-core run standalone checks; m2/m3/m4/full require apps/core, apps/accounts, apps/audit, apps/ui)
         required: false
         default: full
         type: choice
         options:
           - m1
+          - m2-core
           - m2
           - m3
           - m4
@@ -53,11 +54,11 @@ jobs:
         run: |
           set -euo pipefail
           case "$CI_SCOPE" in
-            m1|m2|m3|m4|full)
+            m1|m2-core|m2|m3|m4|full)
               echo "Validated CI_SCOPE=${CI_SCOPE}"
               ;;
             *)
-              echo "ERROR: unsupported CI_SCOPE='${CI_SCOPE}' (expected m1|m2|m3|m4|full)." >&2
+              echo "ERROR: unsupported CI_SCOPE='${CI_SCOPE}' (expected m1|m2-core|m2|m3|m4|full)." >&2
               exit 1
               ;;
           esac
@@ -84,7 +85,7 @@ jobs:
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
           echo "=== RUFF CHECK ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           ruff check . 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
-          ruff format --check manage.py openlims/ 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
+          ruff format --check manage.py openlims/ apps/ 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Verify M1 foundation settings, psycopg_pool, and PostgreSQL TCP connectivity
         if: env.CI_SCOPE == 'm1'
@@ -185,8 +186,800 @@ jobs:
           print("NOTE: M1 scope does not run manage.py check/migrate/pytest/Playwright because apps.* are added in M2-M5.")
           PY
 
+      - name: Verify M2 core app against PostgreSQL 16 (standalone)
+        if: env.CI_SCOPE == 'm2-core'
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== M2 CORE STANDALONE PG16 CHECKS ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          python - <<'PY' 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
+          import ast
+          import asyncio
+          import base64
+          import hashlib
+          import importlib
+          import io
+          import json
+          import os
+          import socket
+          import sys
+          import tempfile
+          import threading
+          import time
+          import types
+          import zipfile
+          from datetime import UTC, datetime
+          from pathlib import Path
+          from unittest import mock
+
+          import dj_database_url
+          import django
+          import filetype
+          from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+          from django.conf import settings
+          from django.core.exceptions import ImproperlyConfigured, ValidationError
+          from django.core.files.uploadedfile import SimpleUploadedFile
+          from django.core.management import call_command
+          from django.core.management.base import CommandError
+          from django.db import IntegrityError, OperationalError, connection, connections, models
+          from django.test import Client, override_settings
+          from django.test.utils import CaptureQueriesContext
+          from django.urls import path
+          from storages.backends.gcloud import GoogleCloudStorage
+
+          assert callable(filetype.guess)
+          assert callable(MultiFernet.rotate)
+          assert GoogleCloudStorage is not None
+          print("OK: filetype, MultiFernet, GoogleCloudStorage importable")
+
+          # Ensure clean ambient media root initially (non-existent path tests cleanup resilience).
+          tmp_root = tempfile.TemporaryDirectory(prefix="openlims-m2-core-")
+          media_missing = str(Path(tmp_root.name) / "does-not-exist")
+          key1 = Fernet.generate_key().decode("ascii")
+          key2 = Fernet.generate_key().decode("ascii")
+          key3 = Fernet.generate_key().decode("ascii")
+
+          settings.configure(
+              SECRET_KEY=base64.urlsafe_b64encode(os.urandom(48)).decode("ascii"),
+              DEBUG=False,
+              ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"],
+              INSTALLED_APPS=[
+                  "django.contrib.auth",
+                  "django.contrib.contenttypes",
+                  "django.contrib.sessions",
+                  "django.contrib.messages",
+                  "apps.core",
+              ],
+              MIDDLEWARE=["django.middleware.common.CommonMiddleware"],
+              ROOT_URLCONF="_m2_core_urls",
+              DATABASES={
+                  "default": dj_database_url.config(
+                      env="DATABASE_URL",
+                      conn_max_age=0,
+                      conn_health_checks=True,
+                  )
+              },
+              CACHES={
+                  "default": {
+                      "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+                      "LOCATION": "django_cache_table",
+                  }
+              },
+              DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
+              TIME_ZONE="UTC",
+              USE_TZ=True,
+              MEDIA_ROOT=media_missing,
+              MEDIA_URL="/media/",
+              STORAGES={
+                  "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                  "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+              },
+              OPENLIMS_MAX_UPLOAD_BYTES=26214400,
+              OPENLIMS_MAX_LAB_STORAGE_BYTES=10737418240,
+              OPENLIMS_ALLOWED_UPLOAD_EXTENSIONS={
+                  ".pdf",
+                  ".png",
+                  ".jpg",
+                  ".jpeg",
+                  ".csv",
+                  ".tsv",
+                  ".txt",
+                  ".md",
+                  ".json",
+                  ".xlsx",
+                  ".docx",
+                  ".html",
+              },
+              OPENLIMS_ALLOWED_UPLOAD_MIME_TYPES={
+                  "application/pdf",
+                  "image/png",
+                  "image/jpeg",
+                  "text/csv",
+                  "text/tab-separated-values",
+                  "text/plain",
+                  "text/markdown",
+                  "application/json",
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                  "text/html",
+              },
+              OPENLIMS_ENCRYPTION_KEYS=[key1],
+          )
+
+          url_mod = types.ModuleType("_m2_core_urls")
+          sys.modules["_m2_core_urls"] = url_mod
+          django.setup()
+
+          from apps.core import context as ctx_mod
+          from apps.core import encryption as enc_mod
+          from apps.core import files as files_mod
+          from apps.core import redaction as red_mod
+          from apps.core import views as core_views
+          from apps.core.models import CodeSequence, CustomDataMixin
+
+          url_mod.urlpatterns = [
+              path("healthz", core_views.healthz, name="healthz"),
+              path("readyz", core_views.readyz, name="readyz"),
+          ]
+
+          try:
+              # 1. System check & migration drift check before migrate
+              call_command("check")
+              call_command("makemigrations", "core", "--check", "--dry-run")
+              print("OK: check & makemigrations core --check --dry-run passed")
+
+              # 2. Probes BEFORE migrate (/healthz=200 zero queries, /readyz=503 not cached)
+              client = Client()
+              with CaptureQueriesContext(connection) as qctx:
+                  rh = client.get("/healthz?probe=1")
+              assert rh.status_code == 200 and rh.json() == {"status": "ok"}
+              assert rh.headers["Content-Type"].startswith("application/json")
+              assert len(qctx.captured_queries) == 0, qctx.captured_queries
+              assert client.post("/healthz").status_code == 405
+
+              rr_unmig = client.get("/readyz")
+              assert rr_unmig.status_code == 503
+              assert rr_unmig.json() == {"status": "not_ready", "reason": "unapplied_migrations"}
+              assert "Traceback" not in rr_unmig.content.decode()
+              assert client.post("/readyz").status_code == 405
+              print("OK: /healthz (0 SQL) & unmigrated /readyz (503, uncached) passed")
+
+              # 3. Migrate + idempotent createcachetable
+              call_command("migrate", "--noinput")
+              call_command("createcachetable")
+              call_command("createcachetable")
+              with connection.cursor() as cur:
+                  cur.execute("SELECT to_regclass('public.django_cache_table')")
+                  assert cur.fetchone() == ("django_cache_table",)
+              print("OK: migrate & idempotent createcachetable passed")
+
+              # 4. /readyz immediate recovery + SELECT 1 + 60s cache + sanitized DB outage
+              rr_ok = client.get("/readyz")
+              assert rr_ok.status_code == 200 and rr_ok.json() == {"status": "ready"}
+              with CaptureQueriesContext(connection) as qctx2:
+                  rr_cached = client.get("/readyz")
+              assert rr_cached.status_code == 200
+              sqls = [q["sql"].upper() for q in qctx2.captured_queries]
+              assert any("SELECT 1" in s for s in sqls), sqls
+              assert not any("DJANGO_MIGRATIONS" in s for s in sqls), sqls
+
+              with mock.patch.object(
+                  connections["default"],
+                  "cursor",
+                  side_effect=OperationalError("boom password=super-secret-dsn"),
+              ):
+                  rr_down = client.get("/readyz")
+              assert rr_down.status_code == 503
+              assert rr_down.json() == {"status": "not_ready", "reason": "database_unavailable"}
+              body_txt = rr_down.content.decode()
+              assert "Traceback" not in body_txt and "super-secret-dsn" not in body_txt
+              print("OK: /readyz recovery, SELECT 1, 60s cache, DB outage sanitization passed")
+
+              # 5. RequestContext (nesting, exception finally, foreign token ValueError, asyncio)
+              assert ctx_mod.get_request_context() is None
+              outer = ctx_mod.RequestContext(
+                  user=None,
+                  api_key=None,
+                  actor_id=1,
+                  actor_email="outer@example.org",
+                  actor_roles=("admin",),
+                  source="web",
+                  api_key_prefix="",
+                  ip_address="127.0.0.1",
+                  user_agent="ua",
+                  request_id="req-1",
+              )
+              tok_outer = ctx_mod.set_request_context(outer)
+              try:
+                  inner = ctx_mod.RequestContext(actor_id=2, source="cli")
+                  tok_inner = ctx_mod.set_request_context(inner)
+                  try:
+                      assert ctx_mod.get_request_context().actor_id == 2
+                      raise RuntimeError("boom")
+                  except RuntimeError:
+                      pass
+                  finally:
+                      ctx_mod.reset_request_context(tok_inner)
+                  assert ctx_mod.get_request_context().actor_id == 1
+              finally:
+                  ctx_mod.reset_request_context(tok_outer)
+              assert ctx_mod.get_request_context() is None
+
+              async def _check_async_isolation():
+                  seen = {}
+
+                  async def worker(name, fail=False):
+                      tok = ctx_mod.set_request_context(ctx_mod.RequestContext(request_id=name))
+                      try:
+                          await asyncio.sleep(0.01)
+                          seen[name] = ctx_mod.get_request_context().request_id
+                          if fail:
+                              raise ValueError("task-fail")
+                      finally:
+                          ctx_mod.reset_request_context(tok)
+
+                  res = await asyncio.gather(
+                      worker("a", fail=True),
+                      worker("b", fail=False),
+                      return_exceptions=True,
+                  )
+                  assert isinstance(res[0], ValueError) and res[1] is None
+                  assert seen == {"a": "a", "b": "b"}
+                  assert ctx_mod.get_request_context() is None
+
+              asyncio.run(_check_async_isolation())
+
+              foreign_tok = []
+
+              async def _make_foreign_tok():
+                  foreign_tok.append(ctx_mod.set_request_context(ctx_mod.RequestContext(source="mcp")))
+
+              asyncio.run(_make_foreign_tok())
+              try:
+                  ctx_mod.reset_request_context(foreign_tok[0])
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Foreign ContextVar token did not raise ValueError")
+              print("OK: RequestContext isolation & foreign token checks passed")
+
+              # 6. Encryption helpers & fields
+              assert isinstance(enc_mod.get_fernet(), MultiFernet)
+              for bad_keys in ([], ["bad"], "not-a-list"):
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=bad_keys):
+                      try:
+                          enc_mod.get_fernet()
+                      except ImproperlyConfigured:
+                          pass
+                      else:
+                          raise AssertionError(f"Expected ImproperlyConfigured for {bad_keys!r}")
+
+              tf = enc_mod.EncryptedTextField(plaintext_max_length=5)
+              assert tf.deconstruct()[3]["plaintext_max_length"] == 5
+              assert tf.get_prep_value(None) is None
+              assert tf.from_db_value(None, None, None) is None
+              empty_ct = tf.get_prep_value("")
+              assert isinstance(empty_ct, str) and empty_ct.startswith("gAAAAA")
+              assert tf.from_db_value(empty_ct, None, None) == ""
+              assert tf.to_python("plain-not-token") == "plain-not-token"
+              assert tf.clean("12345", None) == "12345"
+              for bad_text in (123, b"bytes", {}):
+                  try:
+                      tf.get_prep_value(bad_text)
+                  except TypeError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected TypeError for {bad_text!r}")
+              try:
+                  tf.clean("123456", None)
+              except ValidationError as exc:
+                  assert exc.code == "max_length"
+              else:
+                  raise AssertionError("Expected ValidationError for max_length")
+              for bad_ct in ("", "corrupted!!!"):
+                  try:
+                      tf.from_db_value(bad_ct, None, None)
+                  except InvalidToken:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected InvalidToken for {bad_ct!r}")
+
+              jf = enc_mod.EncryptedJSONField()
+              assert jf.get_prep_value(None) is None
+              assert jf.from_db_value(None, None, None) is None
+              empty_jct = jf.get_prep_value({})
+              assert empty_jct.startswith("gAAAAA") and jf.from_db_value(empty_jct, None, None) == {}
+              nested_obj = {"z": None, "a": ["α", "β"], "esc": "line\n\t'quote'"}
+              nested_ct = jf.get_prep_value(nested_obj)
+              assert jf.from_db_value(nested_ct, None, None) == nested_obj
+              assert jf.to_python('{"b":1,"a":2}') == {"a": 2, "b": 1}
+              try:
+                  jf.to_python("{not-json")
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError for invalid JSON")
+              try:
+                  jf.get_prep_value("raw-str")
+              except TypeError:
+                  pass
+              else:
+                  raise AssertionError("Expected TypeError for raw str in EncryptedJSONField")
+              try:
+                  jf.from_db_value("bad-token", None, None)
+              except InvalidToken:
+                  pass
+              else:
+                  raise AssertionError("Expected InvalidToken for corrupt JSON token")
+
+              f1 = Fernet(key1.encode("ascii"))
+              old_ts = int(time.time()) - 3600
+              tok_old = f1.encrypt_at_time(b"secret-value", old_ts).decode("utf-8")
+              with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                  tok_rot = enc_mod.rotate_token(tok_old)
+              f2 = Fernet(key2.encode("ascii"))
+              assert f2.decrypt(tok_rot.encode("utf-8")) == b"secret-value"
+              assert f2.extract_timestamp(tok_rot.encode("utf-8")) == old_ts
+              try:
+                  enc_mod.rotate_token(123)
+              except TypeError:
+                  pass
+              else:
+                  raise AssertionError("Expected TypeError for non-str rotate_token")
+              try:
+                  enc_mod.rotate_token("invalid")
+              except InvalidToken:
+                  pass
+              else:
+                  raise AssertionError("Expected InvalidToken for corrupt rotate_token")
+              with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key3]):
+                  try:
+                      tf.from_db_value(tok_rot, None, None)
+                  except InvalidToken:
+                      pass
+                  else:
+                      raise AssertionError("Expected InvalidToken for wrong key")
+              print("OK: encryption helpers, fields, dynamic keys, rotate_token passed")
+
+              # 7. CustomDataMixin & CodeSequence (constraints, overflow, 10-thread concurrency)
+              assert CustomDataMixin._meta.abstract is True
+              assert {"custom_data", "encrypted_data", "schema_version", "updated_at"} <= {
+                  f.name for f in CustomDataMixin._meta.get_fields()
+              }
+              utc_year = datetime.now(UTC).year
+              assert CodeSequence.next_entity_code("SMP") == f"SMP-{utc_year}-0001"
+              CodeSequence.objects.create(prefix="OVF", year=2026, last_value=9998)
+              assert CodeSequence.next_entity_code("OVF", year=2026) == "OVF-2026-9999"
+              assert CodeSequence.next_entity_code("OVF", year=2026) == "OVF-2026-10000"
+              assert CodeSequence.next_entity_code("OVF", year=2026) == "OVF-2026-10001"
+
+              s16 = CodeSequence(prefix="A" * 16, year=2026, last_value=0)
+              s16.full_clean()
+              try:
+                  CodeSequence(prefix="A" * 17, year=2026, last_value=0).full_clean()
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError for 17-char prefix")
+              try:
+                  CodeSequence.next_entity_code("")
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValueError for empty prefix")
+
+              for bad_kwargs in (
+                  {"prefix": "OVF", "year": 2026, "last_value": 1},
+                  {"prefix": "", "year": 2026, "last_value": 0},
+                  {"prefix": "NEG", "year": 2026, "last_value": -1},
+                  {"prefix": "YR", "year": -1, "last_value": 0},
+              ):
+                  try:
+                      CodeSequence.objects.create(**bad_kwargs)
+                  except IntegrityError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected IntegrityError for {bad_kwargs}")
+
+              barrier = threading.Barrier(10)
+              codes = []
+              errs = []
+              codes_lock = threading.Lock()
+
+              def _alloc():
+                  try:
+                      barrier.wait(timeout=10)
+                      val = CodeSequence.next_entity_code("NYR", year=2099)
+                      with codes_lock:
+                          codes.append(val)
+                  except BaseException as exc:
+                      with codes_lock:
+                          errs.append(exc)
+                  finally:
+                      connections.close_all()
+
+              threads = [threading.Thread(target=_alloc) for _ in range(10)]
+              for t in threads:
+                  t.start()
+              for t in threads:
+                  t.join(timeout=30)
+              assert not errs, f"Concurrent errors: {errs}"
+              assert set(codes) == {f"NYR-2099-{i:04d}" for i in range(1, 11)}, codes
+              print("OK: CustomDataMixin & CodeSequence (incl. 10-thread race) passed")
+
+              # 8. files.py (magic bytes, OOXML fallback, UTF-8 boundary, quota, serve_protected_file)
+              pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"
+              png_bytes = base64.b64decode(
+                  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+              )
+              r_pdf = files_mod.validate_and_hash_upload(SimpleUploadedFile("r.pdf", pdf_bytes))
+              assert r_pdf == ("application/pdf", hashlib.sha256(pdf_bytes).hexdigest(), len(pdf_bytes))
+              r_png = files_mod.validate_and_hash_upload(SimpleUploadedFile("r.png", png_bytes))
+              assert r_png == ("image/png", hashlib.sha256(png_bytes).hexdigest(), len(png_bytes))
+
+              # OOXML .docx & .xlsx with non-word/non-xl first entry (filetype.py #197)
+              docx_buf = io.BytesIO()
+              with zipfile.ZipFile(docx_buf, "w") as zf:
+                  zf.writestr("[Content_Types].xml", "<Types/>")
+                  zf.writestr("word/document.xml", "<document/>")
+              docx_bytes = docx_buf.getvalue()
+              r_docx = files_mod.validate_and_hash_upload(SimpleUploadedFile("doc.docx", docx_bytes))
+              assert r_docx[0] == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+              xlsx_buf = io.BytesIO()
+              with zipfile.ZipFile(xlsx_buf, "w") as zf:
+                  zf.writestr("[Content_Types].xml", "<Types/>")
+                  zf.writestr("xl/workbook.xml", "<workbook/>")
+              xlsx_bytes = xlsx_buf.getvalue()
+              r_xlsx = files_mod.validate_and_hash_upload(SimpleUploadedFile("sheet.xlsx", xlsx_bytes))
+              assert r_xlsx[0] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+              plain_zip_buf = io.BytesIO()
+              with zipfile.ZipFile(plain_zip_buf, "w") as zf:
+                  zf.writestr("hello.txt", "hi")
+              for bad_name, bad_body in (
+                  ("spoof.pdf", b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff"),
+                  ("fake.docx", plain_zip_buf.getvalue()),
+                  ("evil.exe", b"MZ\x90\x00"),
+                  ("xss.svg", b"<svg/>"),
+                  ("noext", b"hello"),
+                  ("empty.pdf", b""),
+                  ("bad.csv", b"\xff\xfe\x80\x81\x01"),
+                  ("nul.csv", b"a,b\x00c"),
+                  ("png.csv", png_bytes),
+              ):
+                  try:
+                      files_mod.validate_and_hash_upload(SimpleUploadedFile(bad_name, bad_body))
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValidationError for {bad_name}")
+
+              # Multi-byte UTF-8 split across 64 KiB boundary + rewind check
+              split_utf8 = b"a" * 65535 + "é".encode("utf-8") + b"\n"
+              split_file = io.BytesIO(split_utf8)
+              split_file.name = "split.csv"
+              r_split = files_mod.validate_and_hash_upload(split_file)
+              assert r_split == ("text/csv", hashlib.sha256(split_utf8).hexdigest(), len(split_utf8))
+              assert split_file.tell() == 0
+
+              # Lying .size stream rejected
+              class LyingUpload(io.BytesIO):
+                  name = "big.txt"
+                  size = 1
+
+              with override_settings(OPENLIMS_MAX_UPLOAD_BYTES=10):
+                  try:
+                      files_mod.validate_and_hash_upload(LyingUpload(b"x" * 20))
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError("Expected ValidationError for lying .size upload")
+
+              # Empty text file OK
+              assert files_mod.validate_and_hash_upload(SimpleUploadedFile("empty.txt", b""))[2] == 0
+
+              # serve_protected_file (BytesIO + traversal/CRLF + Unicode)
+              resp_dl = files_mod.serve_protected_file(
+                  io.BytesIO(b"safe"),
+                  '../../evil"\r\nX-Injected: 1.txt',
+                  "text/plain\r\nX-Bad: 1",
+              )
+              disp = resp_dl.headers["Content-Disposition"]
+              assert disp.startswith("attachment;") and ".." not in disp
+              assert "\r" not in disp and "\n" not in disp and "X-Injected" not in resp_dl.headers
+              assert resp_dl.headers["X-Content-Type-Options"] == "nosniff"
+              assert resp_dl.headers["Cache-Control"] == "private, no-store"
+              assert resp_dl.headers["Content-Type"].startswith("application/octet-stream")
+              assert b"".join(resp_dl.streaming_content) == b"safe"
+
+              resp_uni = files_mod.serve_protected_file(
+                  io.BytesIO(b"u"),
+                  "sample report (final) 'v2' μL.txt",
+                  "text/plain",
+              )
+              assert "filename*=UTF-8''" in resp_uni.headers["Content-Disposition"]
+              print("OK: files.py validation, OOXML fallback, UTF-8 split, serving passed")
+
+              # 9. redaction.py
+              raw_changes = {
+                  "password": {"old": "a", "new": "b"},
+                  "client_secret": {"old": "s1", "new": "s2"},
+                  "webhook_secret": {"old": "w1", "new": "w2"},
+                  "key_hash": {"old": "h1", "new": "h2"},
+                  "config": {"old": {"k": 1}, "new": {"k": 2}},
+                  "encrypted_data": {
+                      "old": {"ssn_note": "alpha", "nested": {"k": "v"}},
+                      "new": {"ssn_note": "beta"},
+                  },
+                  "items": [{"webhook_secret": "whsec", "label": "keep"}],
+                  "pair": ({"password": "p"}, "ok"),
+              }
+              red = red_mod.redact_audit_changes(raw_changes)
+              assert raw_changes["password"] == {"old": "a", "new": "b"}
+              for k in ("password", "client_secret", "webhook_secret", "key_hash", "config"):
+                  assert red[k] == "[REDACTED]"
+              ser = json.dumps(red)
+              for leak in ("alpha", "beta", "whsec", '"p"', '"v"'):
+                  assert leak not in ser, f"Leaked {leak} in {ser}"
+              assert red["encrypted_data"]["old"]["ssn_note"] == "[REDACTED]"
+              assert isinstance(red_mod.redact_audit_changes({"encrypted_data": None}), dict)
+              assert isinstance(red_mod.redact_audit_changes({"encrypted_data": {}}), dict)
+              assert red_mod.redact_audit_changes({"encrypted_data": {"old": None, "new": {}}}) == {
+                  "encrypted_data": {"old": None, "new": {}}
+              }
+              assert red_mod.redact_audit_changes({}) == {}
+              red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "A"})
+              red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "B"})
+              assert red_mod.redact_audit_changes({"trace": ""})["trace"] == "AB"
+              red_mod.register_webhook_sanitizer(lambda p: {**p, "wh": True})
+              red_mod.register_mcp_sanitizer(lambda p: {**p, "mcp": True})
+              assert red_mod.sanitize_webhook_payload({"password": "x"}) == {
+                  "password": "[REDACTED]",
+                  "wh": True,
+              }
+              assert red_mod.sanitize_mcp_payload({"client_secret": "x"}) == {
+                  "client_secret": "[REDACTED]",
+                  "mcp": True,
+              }
+              print("OK: redaction.py scrubbing, non-mutation, FIFO hooks passed")
+
+              # 10. cleanup_orphan_files (missing root, dry-run, --delete, 24h boundary, ref model)
+              call_command("cleanup_orphan_files", delete=True)  # missing root exits 0
+              media_dir = Path(tmp_root.name) / "media"
+              media_dir.mkdir()
+              with override_settings(MEDIA_ROOT=str(media_dir)):
+                  def _mk(rel, data, hours_ago):
+                      p = media_dir / rel
+                      p.parent.mkdir(parents=True, exist_ok=True)
+                      p.write_bytes(data)
+                      ts = time.time() - hours_ago * 3600
+                      os.utime(p, (ts, ts))
+                      return p
+
+                  f_keep_age = _mk("almost_24h.bin", b"k", 23 + 50 / 60)
+                  f_drop_age = _mk("past_24h.bin", b"d", 24 + 10 / 60)
+                  f_nested = _mk("sub/2026/old.pdf", b"%PDF-1.4", 36)
+                  f_empty = _mk("empty.dat", b"", 30)
+                  f_weird = _mk("sample report (final) 'v2' μL.txt", b"w", 48)
+                  f_ref = _mk("referenced.txt", b"refbytes", 72)
+
+                  # Register non-FileField text column + test lab quota using CodeSequence.prefix
+                  CodeSequence.objects.create(prefix="referenced.txt", year=2025, last_value=0)
+                  files_mod.register_attachment_model(
+                      CodeSequence, file_field="prefix", lab_accessor="year"
+                  )
+                  files_mod.register_attachment_model(
+                      CodeSequence, file_field="prefix", lab_accessor="year"
+                  )
+                  assert len(files_mod.get_registered_attachment_models()) == 1
+                  assert files_mod.get_lab_storage_usage_bytes(2025) == len(b"refbytes")
+
+                  # Exceed lab quota check
+                  with override_settings(OPENLIMS_MAX_LAB_STORAGE_BYTES=10):
+                      try:
+                          files_mod.validate_and_hash_upload(
+                              SimpleUploadedFile("q.txt", b"12345"), lab=2025
+                          )
+                      except ValidationError as exc:
+                          assert exc.code == "quota_exceeded"
+                      else:
+                          raise AssertionError("Expected quota_exceeded ValidationError")
+
+                  buf = io.StringIO()
+                  call_command("cleanup_orphan_files", stdout=buf)
+                  assert f_drop_age.exists() and "past_24h.bin" in buf.getvalue()
+                  call_command("cleanup_orphan_files", delete=False, stdout=io.StringIO())
+                  assert f_drop_age.exists()
+                  call_command("cleanup_orphan_files", delete=True, stdout=io.StringIO())
+                  assert f_keep_age.exists() and f_ref.exists()
+                  assert not f_drop_age.exists() and not f_nested.exists()
+                  assert not f_empty.exists() and not f_weird.exists()
+
+                  # serve_protected_file also works with a real Django FieldFile!
+                  from django.core.files.storage import default_storage
+                  from django.db.models.fields.files import FieldFile
+
+                  ff = FieldFile(None, models.FileField(), "referenced.txt")
+                  ff.storage = default_storage
+                  resp_ff = files_mod.serve_protected_file(ff, "ref.txt", "text/plain")
+                  assert b"".join(resp_ff.streaming_content) == b"refbytes"
+                  resp_ff.close()
+
+                  # Mutually exclusive CLI flags check
+                  try:
+                      call_command("cleanup_orphan_files", "--dry-run", "--delete")
+                  except CommandError:
+                      pass
+                  else:
+                      raise AssertionError("Expected CommandError for --dry-run --delete")
+              print("OK: cleanup_orphan_files, quota, FieldFile serving passed")
+
+              # 11. rotate_encryption_keys on live PG16 dynamic model (>500 rows, NULL/'', corrupt)
+              class RotationProbe(CustomDataMixin):
+                  secret = enc_mod.EncryptedTextField(null=True, blank=True)
+
+                  class Meta:
+                      app_label = "core"
+
+              with connection.schema_editor() as editor:
+                  editor.create_model(RotationProbe)
+              try:
+                  # 0 rows succeeds
+                  call_command("rotate_encryption_keys", stdout=io.StringIO())
+
+                  rows = [
+                      RotationProbe(secret=f"s-{i}", encrypted_data={"idx": i})
+                      for i in range(505)
+                  ]
+                  RotationProbe.objects.bulk_create(rows, batch_size=250)
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"INSERT INTO {RotationProbe._meta.db_table} "
+                          "(custom_data, encrypted_data, schema_version, updated_at, secret) "
+                          "VALUES ('{}'::jsonb, NULL, 1, NOW(), NULL), "
+                          "('{}'::jsonb, '', 1, NOW(), '')"
+                      )
+                  probe_row = RotationProbe.objects.order_by("id").first()
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                          [probe_row.id],
+                      )
+                      orig_raw = cur.fetchone()[0]
+                  orig_ts = Fernet(key1.encode("ascii")).extract_timestamp(orig_raw.encode("utf-8"))
+
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                      call_command("rotate_encryption_keys", stdout=io.StringIO())
+
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2]):
+                      with connection.cursor() as cur:
+                          cur.execute(
+                              f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                              [probe_row.id],
+                          )
+                          rot_raw = cur.fetchone()[0]
+                      f2 = Fernet(key2.encode("ascii"))
+                      assert f2.extract_timestamp(rot_raw.encode("utf-8")) == orig_ts
+                      # Verify all 505 non-null rows decrypt cleanly
+                      loaded = list(
+                          RotationProbe.objects.filter(secret__isnull=False)
+                          .exclude(secret="")
+                          .values_list("secret", "encrypted_data")
+                      )
+                      assert len(loaded) == 505
+                      assert {d["idx"] for _, d in loaded} == set(range(505))
+                      # Double-run must not double-encrypt
+                      call_command("rotate_encryption_keys", stdout=io.StringIO())
+                      with connection.cursor() as cur:
+                          cur.execute(
+                              f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                              [probe_row.id],
+                          )
+                          dbl_raw = cur.fetchone()[0]
+                      dec = f2.decrypt(dbl_raw.encode("utf-8")).decode("utf-8")
+                      assert dec == probe_row.secret and not dec.startswith("gAAAAA")
+
+                  # Missing old key fails non-zero
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key3]):
+                      try:
+                          call_command("rotate_encryption_keys", stdout=io.StringIO())
+                      except CommandError:
+                          pass
+                      else:
+                          raise AssertionError("Expected CommandError when old key missing")
+
+                  # Malformed key fails non-zero
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=["invalid"]):
+                      try:
+                          call_command("rotate_encryption_keys", stdout=io.StringIO())
+                      except CommandError:
+                          pass
+                      else:
+                          raise AssertionError("Expected CommandError for malformed key")
+
+                  # Corrupt ciphertext on row 2 fails non-zero and rolls back batch (row 1 stays on key2)
+                  second_row = RotationProbe.objects.order_by("id")[1]
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"UPDATE {RotationProbe._meta.db_table} SET secret = 'corrupted!!!' "
+                          "WHERE id = %s",
+                          [second_row.id],
+                      )
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key3, key2]):
+                      try:
+                          call_command("rotate_encryption_keys", stdout=io.StringIO())
+                      except CommandError:
+                          pass
+                      else:
+                          raise AssertionError("Expected CommandError for corrupt ciphertext")
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                          [probe_row.id],
+                      )
+                      after_fail_raw = cur.fetchone()[0]
+                  assert Fernet(key2.encode("ascii")).decrypt(after_fail_raw.encode("utf-8")) == probe_row.secret.encode("utf-8")
+                  try:
+                      Fernet(key3.encode("ascii")).decrypt(after_fail_raw.encode("utf-8"))
+                  except InvalidToken:
+                      pass
+                  else:
+                      raise AssertionError("Row 1 should not have been rotated to key3 after rollback")
+              finally:
+                  with connection.schema_editor() as editor:
+                      editor.delete_model(RotationProbe)
+              print("OK: rotate_encryption_keys (505 rows, NULL/'', timestamp, corrupt) passed")
+
+              # 12. seed_openlims & bootstrap_db static + fail-fast checks
+              seed_mod = importlib.import_module("apps.core.management.commands.seed_openlims")
+              boot_mod = importlib.import_module("apps.core.management.commands.bootstrap_db")
+              for mod_path in (
+                  Path("apps/core/management/commands/seed_openlims.py"),
+                  Path("apps/core/management/commands/bootstrap_db.py"),
+              ):
+                  tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+                  for node in tree.body:
+                      if isinstance(node, ast.ImportFrom) and node.module:
+                          assert not node.module.startswith(("apps.accounts", "apps.audit"))
+              assert len(seed_mod.CORE_PERMISSIONS) == 44
+              assert len({c for c, _, _, _ in seed_mod.CORE_PERMISSIONS}) == 44
+              assert sum(1 for _, _, _, s in seed_mod.CORE_PERMISSIONS if s) == 17
+              assert len(seed_mod.SYSTEM_ROLES) == 5
+              valid_codes = {c for c, _, _, _ in seed_mod.CORE_PERMISSIONS}
+              for role_slug, perms in seed_mod.DEFAULT_ROLE_PERMISSION_SCOPES.items():
+                  assert set(perms.keys()) <= valid_codes, role_slug
+                  assert set(perms.values()) <= {"all", "lab", "own"}, role_slug
+              assert len(seed_mod.DEFAULT_ROLE_PERMISSION_SCOPES["admin"]) == 44
+              assert len(seed_mod.DEFAULT_ROLE_PERMISSION_SCOPES["it_support"]) == 17
+              assert len(seed_mod.DEFAULT_ROLE_PERMISSION_SCOPES["lab_manager"]) == 31
+              assert len(seed_mod.DEFAULT_ROLE_PERMISSION_SCOPES["supervisor"]) == 26
+              assert len(seed_mod.DEFAULT_ROLE_PERMISSION_SCOPES["lab_member"]) == 19
+              assert boot_mod.BOOTSTRAP_ADVISORY_LOCK_ID == 88421001
+
+              # Fail-fast Postgres wait check on closed ephemeral port
+              with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                  s.bind(("127.0.0.1", 0))
+                  closed_port = s.getsockname()[1]
+              t0 = time.monotonic()
+              with mock.patch.dict(
+                  connections["default"].settings_dict,
+                  {"HOST": "127.0.0.1", "PORT": closed_port, "NAME": "dead"},
+              ):
+                  try:
+                      boot_mod._wait_for_postgres(2)
+                  except CommandError:
+                      pass
+                  else:
+                      raise AssertionError("Expected CommandError on unreachable Postgres")
+              assert time.monotonic() - t0 < 10.0
+              print("OK: seed_openlims (44 perms / 5 roles) & bootstrap_db fail-fast passed")
+          finally:
+              tmp_root.cleanup()
+          PY
+
       - name: Run Django system check
-        if: env.CI_SCOPE != 'm1'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -194,7 +987,7 @@ jobs:
           python manage.py check 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Verify no missing migrations
-        if: env.CI_SCOPE != 'm1'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -202,7 +995,7 @@ jobs:
           python manage.py makemigrations --check --dry-run 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Bootstrap PostgreSQL database
-        if: env.CI_SCOPE != 'm1'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -210,7 +1003,7 @@ jobs:
           python manage.py bootstrap_db 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run pytest suite
-        if: env.CI_SCOPE != 'm1'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -452,7 +1245,9 @@ jobs:
           cleanup() {
             rm -rf ${LOG_WORK:+"$LOG_WORK"} ${ERR_FILE:+"$ERR_FILE"} ${ERR_SCRUB:+"$ERR_SCRUB"} ${ASKPASS:+"$ASKPASS"} ${SCRUBBED_IN:+"$SCRUBBED_IN"} /tmp/ci-logs-in
           }
-          trap cleanup EXIT INT TERM
+          trap cleanup EXIT
+          trap 'trap - EXIT INT TERM; cleanup; exit 130' INT
+          trap 'trap - EXIT INT TERM; cleanup; exit 143' TERM
           LOG_WORK="$(mktemp -d)"
           ERR_FILE="$(mktemp)"
           ERR_SCRUB="$(mktemp)"
