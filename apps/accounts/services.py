@@ -103,10 +103,18 @@ def _is_admin_target(user: User) -> bool:
 def _lock_and_check_last_admin(removing_user_ids: set[int]) -> None:
     """Serialize concurrent admin removals and block leaving zero active admins."""
     list(Role.objects.select_for_update().filter(is_superadmin=True).order_by("pk"))
+    # PostgreSQL rejects SELECT ... FOR UPDATE combined with DISTINCT over M2M joins.
+    candidate_ids = sorted(
+        set(
+            User.objects.filter(is_active=True, roles__is_superadmin=True).values_list(
+                "pk",
+                flat=True,
+            )
+        )
+    )
     active_admin_ids = set(
         User.objects.select_for_update()
-        .filter(is_active=True, roles__is_superadmin=True)
-        .distinct()
+        .filter(pk__in=candidate_ids, is_active=True)
         .order_by("pk")
         .values_list("pk", flat=True)
     )

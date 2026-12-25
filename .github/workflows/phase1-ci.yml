@@ -2717,6 +2717,9 @@ jobs:
               rt2.start()
               rt1.join(timeout=30)
               rt2.join(timeout=30)
+              assert all(isinstance(r, str) for r in race_results), (
+                  f"Unexpected race exceptions: {race_results!r}"
+              )
               assert sorted(race_results) == ["blocked", "ok"], f"Unexpected race results: {race_results}"
               assert User.objects.filter(is_active=True, roles__is_superadmin=True).distinct().count() == 1
               # Re-activate whichever admin was deactivated for middleware tests below
