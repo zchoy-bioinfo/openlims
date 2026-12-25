@@ -541,7 +541,9 @@ def revoke_api_key(actor: Any, api_key: APIKey, *, reason: str = "") -> APIKey:
         _lock_roles_with_superadmin()
         fresh_actor = _lock_fresh_actor(actor)
         locked = (
-            APIKey.objects.select_for_update(no_key=True).select_related("user").get(pk=api_key.pk)
+            APIKey.objects.select_for_update(no_key=True, of=("self",))
+            .select_related("user")
+            .get(pk=api_key.pk)
         )
         can_manage_all = has_permission(fresh_actor, "apikeys.manage_all")
         is_owner = locked.user_id == fresh_actor.pk and has_permission(
@@ -976,7 +978,7 @@ def upsert_oidc_group_mapping(
             raise ValidationError("Unknown SSO provider.")
 
         existing = (
-            OIDCGroupRoleMapping.objects.select_for_update(no_key=True)
+            OIDCGroupRoleMapping.objects.select_for_update(no_key=True, of=("self",))
             .select_related("provider", "role", "default_lab")
             .filter(
                 provider=locked_provider,
@@ -1084,7 +1086,7 @@ def update_security_policy(
                 raise ValidationError("default_new_user_role cannot be the admin role.")
 
         policy = (
-            SecurityPolicy.objects.select_for_update(no_key=True)
+            SecurityPolicy.objects.select_for_update(no_key=True, of=("self",))
             .select_related("default_new_user_role")
             .get(pk=1)
         )
