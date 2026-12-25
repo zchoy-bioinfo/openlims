@@ -202,12 +202,16 @@ jobs:
           import json
           import os
           import socket
+          import stat
           import sys
           import tempfile
           import threading
           import time
           import types
+          import urllib.parse
+          import warnings
           import zipfile
+          from collections import UserDict
           from datetime import UTC, datetime
           from pathlib import Path
           from unittest import mock
@@ -215,9 +219,14 @@ jobs:
           import dj_database_url
           import django
           import filetype
+          import psycopg
           from cryptography.fernet import Fernet, InvalidToken, MultiFernet
           from django.conf import settings
-          from django.core.exceptions import ImproperlyConfigured, ValidationError
+          from django.core.exceptions import (
+              ImproperlyConfigured,
+              SuspiciousFileOperation,
+              ValidationError,
+          )
           from django.core.files.uploadedfile import SimpleUploadedFile
           from django.core.management import call_command
           from django.core.management.base import CommandError
@@ -699,7 +708,184 @@ jobs:
                   "text/plain",
               )
               assert "filename*=UTF-8''" in resp_uni.headers["Content-Disposition"]
-              print("OK: files.py validation, OOXML fallback, UTF-8 split, serving passed")
+
+              # Regression: BiDi overrides/isolates/ALM/C1 stripped; valid Unicode & fallback ext preserved
+              for bad_dl, forbidden in (
+                  ("report\u202egpj.pdf", ("\u202e", "%E2%80%AE")),
+                  ("a\u2066b\u2069.txt", ("\u2066", "\u2069", "%E2%81%A6", "%E2%81%A9")),
+                  ("x\u061cy.txt", ("\u061c", "%D8%9C")),
+                  ("evil\x85\x9b.txt", ("\x85", "\x9b", "%C2%85", "%C2%9B")),
+              ):
+                  r_bidi = files_mod.serve_protected_file(io.BytesIO(b"b"), bad_dl, "application/pdf")
+                  d_bidi = r_bidi.headers["Content-Disposition"]
+                  for tok in forbidden:
+                      assert tok not in d_bidi, (bad_dl, d_bidi)
+              for uni_in, expected_ascii in (
+                  ("α.pdf", "download.pdf"),
+                  ("é.txt", "download.txt"),
+                  ("café.txt", "caf.txt"),
+              ):
+                  r_ext = files_mod.serve_protected_file(io.BytesIO(b"u"), uni_in, "application/pdf")
+                  d_ext = r_ext.headers["Content-Disposition"]
+                  enc_uni = urllib.parse.quote(uni_in, safe="")
+                  assert f'filename="{expected_ascii}"' in d_ext, d_ext
+                  assert f"filename*=UTF-8''{enc_uni}" in d_ext, d_ext
+
+              # Regression: OOXML decoy, >1000 entries, 50 MiB bomb, 2 MiB ratio bomb,
+              # zero-compress bomb, symlink, duplicate member, macro, and unseekable stream
+              def _zip_bytes(fn):
+                  buf = io.BytesIO()
+                  with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                      fn(zf)
+                  return buf.getvalue()
+
+              decoy_docx = _zip_bytes(lambda zf: zf.writestr("word/document.xml", "<document/>"))
+              many_docx = _zip_bytes(
+                  lambda zf: (
+                      zf.writestr("[Content_Types].xml", "<Types/>"),
+                      zf.writestr("word/document.xml", "<document/>"),
+                      [zf.writestr(f"word/part_{i}.xml", "<p/>") for i in range(1003)],
+                  )
+              )
+              bomb50_docx = _zip_bytes(
+                  lambda zf: (
+                      zf.writestr("[Content_Types].xml", "<Types/>"),
+                      zf.writestr("word/document.xml", "<document/>"),
+                      zf.writestr("word/media/bomb.bin", b"\x00" * (50 * 1024 * 1024)),
+                  )
+              )
+              bomb2_docx = _zip_bytes(
+                  lambda zf: (
+                      zf.writestr("[Content_Types].xml", "<Types/>"),
+                      zf.writestr("word/document.xml", "<document/>"),
+                      zf.writestr("word/media/bomb2.bin", b"\x00" * (2 * 1024 * 1024)),
+                  )
+              )
+
+              def _make_symlink_docx(zf):
+                  zf.writestr("[Content_Types].xml", "<Types/>")
+                  zi = zipfile.ZipInfo("word/document.xml")
+                  zi.create_system = 3
+                  zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+                  zf.writestr(zi, "/etc/passwd")
+
+              symlink_docx = _zip_bytes(_make_symlink_docx)
+
+              with warnings.catch_warnings():
+                  warnings.simplefilter("ignore", UserWarning)
+                  dup_docx = _zip_bytes(
+                      lambda zf: (
+                          zf.writestr("[Content_Types].xml", "<Types/>"),
+                          zf.writestr("word/document.xml", "<document/>"),
+                          zf.writestr("word/document.xml", "<document/>"),
+                      )
+                  )
+
+              macro_docx = _zip_bytes(
+                  lambda zf: (
+                      zf.writestr("[Content_Types].xml", "<Types/>"),
+                      zf.writestr("word/document.xml", "<document/>"),
+                      zf.writestr("word/vbaProject.bin", b"macro"),
+                  )
+              )
+              macro_xlsx = _zip_bytes(
+                  lambda zf: (
+                      zf.writestr("[Content_Types].xml", "<Types/>"),
+                      zf.writestr("xl/workbook.xml", "<workbook/>"),
+                      zf.writestr("xl/vbaProject.bin", b"macro"),
+                  )
+              )
+
+              for bad_ooxml_name, bad_ooxml_bytes in (
+                  ("decoy.docx", decoy_docx),
+                  ("many.docx", many_docx),
+                  ("bomb50.docx", bomb50_docx),
+                  ("bomb2.docx", bomb2_docx),
+                  ("symlink.docx", symlink_docx),
+                  ("dup.docx", dup_docx),
+                  ("macro.docx", macro_docx),
+                  ("macro.xlsx", macro_xlsx),
+              ):
+                  try:
+                      files_mod.validate_and_hash_upload(
+                          SimpleUploadedFile(bad_ooxml_name, bad_ooxml_bytes)
+                      )
+                  except ValidationError as exc:
+                      assert exc.code == "mime_mismatch", (bad_ooxml_name, exc.code)
+                  else:
+                      raise AssertionError(f"Expected ValidationError for {bad_ooxml_name}")
+
+              # Zero-byte-compressed entry with file_size > 0
+              orig_infolist = zipfile.ZipFile.infolist
+
+              def _fake_zero_compress(self):
+                  infos = orig_infolist(self)
+                  for zi in infos:
+                      if zi.filename == "word/document.xml":
+                          zi.file_size = 1024
+                          zi.compress_size = 0
+                  return infos
+
+              with mock.patch.object(zipfile.ZipFile, "infolist", _fake_zero_compress):
+                  try:
+                      files_mod.validate_and_hash_upload(SimpleUploadedFile("zc.docx", docx_bytes))
+                  except ValidationError as exc:
+                      assert exc.code == "mime_mismatch", exc.code
+                  else:
+                      raise AssertionError("Expected ValidationError for compress_size == 0")
+
+              # Unseekable .docx stream raises ValidationError (never AttributeError)
+              class NoSeekStream:
+                  name = "noseek.docx"
+
+                  def __init__(self, data):
+                      self._data = data
+                      self._pos = 0
+
+                  def read(self, n=-1):
+                      if n is None or n < 0:
+                          out = self._data[self._pos :]
+                          self._pos = len(self._data)
+                          return out
+                      out = self._data[self._pos : self._pos + n]
+                      self._pos += len(out)
+                      return out
+
+              try:
+                  files_mod.validate_and_hash_upload(NoSeekStream(docx_bytes))
+              except ValidationError as exc:
+                  assert exc.code == "mime_mismatch", exc.code
+              else:
+                  raise AssertionError("Expected ValidationError for unseekable .docx stream")
+
+              # Control chars and trailing slashes rejected in upload raw_name
+              for bad_raw_name in (
+                  "evil\r\n.txt",
+                  "evil\x85.txt",
+                  "evil\x7f.txt",
+                  "evil\x9b.txt",
+                  "dir/report.pdf/",
+                  "dir\\report.pdf\\",
+              ):
+                  try:
+                      files_mod.validate_and_hash_upload(SimpleUploadedFile(bad_raw_name, b"ok"))
+                  except ValidationError as exc:
+                      assert exc.code == "invalid_filename", (bad_raw_name, exc.code)
+                  else:
+                      raise AssertionError(f"Expected invalid_filename for {bad_raw_name!r}")
+
+              # _normalize_storage_path rejects '..' and preserves meaningful whitespace
+              assert files_mod._normalize_storage_path("../../etc/passwd") == ""
+              assert files_mod._normalize_storage_path("a/../b.txt") == ""
+              assert files_mod._normalize_storage_path("a/..") == ""
+              assert files_mod._normalize_storage_path("   ") == ""
+              assert files_mod._normalize_storage_path(" space.txt ") == " space.txt "
+              assert files_mod._normalize_storage_path("foo..bar.txt") == "foo..bar.txt"
+              # Benign .docx remains accepted
+              assert files_mod.validate_and_hash_upload(SimpleUploadedFile("ok.docx", docx_bytes))[0] == (
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              )
+              print("OK: files.py validation, OOXML guards, BiDi/ext, traversal, serving passed")
 
               # 9. redaction.py
               raw_changes = {
@@ -729,6 +915,74 @@ jobs:
                   "encrypted_data": {"old": None, "new": {}}
               }
               assert red_mod.redact_audit_changes({}) == {}
+
+              # Regression: cycles, 1200-level nesting, shared DAG, Mappings, Lock leaf, mixed-case keys
+              cyc_dict = {"ok": 1}
+              cyc_dict["self"] = cyc_dict
+              assert red_mod.redact_audit_changes(cyc_dict) == {"ok": 1, "self": "[REDACTED]"}
+
+              cyc_list = ["a"]
+              cyc_list.append(cyc_list)
+              assert red_mod.redact_audit_changes({"items": cyc_list}) == {
+                  "items": ["a", "[REDACTED]"]
+              }
+              assert red_mod.sanitize_webhook_payload(cyc_list) == ["a", "[REDACTED]"]
+
+              cyc_ed = {"old": None, "new": {"k": "secret"}}
+              cyc_ed["new"]["loop"] = cyc_ed
+              res_cyc_ed = red_mod.redact_audit_changes({"encrypted_data": cyc_ed})
+              assert res_cyc_ed == {
+                  "encrypted_data": {"old": None, "new": {"k": "[REDACTED]", "loop": "[REDACTED]"}}
+              }
+
+              deep = {"leaf": "val"}
+              for _ in range(1200):
+                  deep = {"next": deep}
+              res_deep = red_mod.redact_audit_changes(deep)
+              cur = res_deep
+              depth_walk = 0
+              while isinstance(cur, dict):
+                  cur = cur["next"]
+                  depth_walk += 1
+              assert cur == "[REDACTED]" and depth_walk == red_mod.MAX_REDACTION_DEPTH
+
+              shared_node = {"password": "dag-secret", "note": "keep"}
+              dag_in = {"a": shared_node, "b": shared_node}
+              dag_out = red_mod.redact_audit_changes(dag_in)
+              assert dag_out["a"] == {"password": "[REDACTED]", "note": "keep"}
+              assert dag_out["b"] == {"password": "[REDACTED]", "note": "keep"}
+              assert dag_out["a"] is not dag_out["b"]
+              assert shared_node["password"] == "dag-secret"
+
+              mp = types.MappingProxyType({"Password": "mp-secret", "ok": 1})
+              mp_out = red_mod.redact_audit_changes({"mp": mp})
+              assert type(mp_out["mp"]) is dict
+              assert mp_out["mp"] == {"Password": "[REDACTED]", "ok": 1}
+              assert red_mod.redact_audit_changes(mp) == {"Password": "[REDACTED]", "ok": 1}
+              assert red_mod.sanitize_webhook_payload(mp) == {"Password": "[REDACTED]", "ok": 1}
+              assert red_mod.sanitize_mcp_payload(mp) == {"Password": "[REDACTED]", "ok": 1}
+
+              ud = UserDict({"CLIENT_SECRET": "ud-secret", "ok": 2})
+              ud_out = red_mod.redact_audit_changes({"ud": ud})
+              assert type(ud_out["ud"]) is dict
+              assert ud_out["ud"] == {"CLIENT_SECRET": "[REDACTED]", "ok": 2}
+
+              lock_out = red_mod.redact_audit_changes({"lock": threading.Lock(), "ok": 3})
+              assert lock_out == {"lock": "[REDACTED]", "ok": 3}
+
+              mixed = {
+                  "Password": "m1",
+                  "CLIENT_SECRET": "m2",
+                  "Webhook_Secret": "m3",
+                  "Key_Hash": "m4",
+                  "CONFIG": {"nested": "m5"},
+                  "ENCRYPTED_DATA": {"old": {"s": "m6"}, "new": {"t": "m7"}},
+              }
+              mixed_out = red_mod.redact_audit_changes(mixed)
+              mixed_ser = json.dumps(mixed_out)
+              for leak in ("m1", "m2", "m3", "m4", "m5", "m6", "m7"):
+                  assert leak not in mixed_ser, mixed_ser
+
               red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "A"})
               red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "B"})
               assert red_mod.redact_audit_changes({"trace": ""})["trace"] == "AB"
@@ -742,7 +996,7 @@ jobs:
                   "client_secret": "[REDACTED]",
                   "mcp": True,
               }
-              print("OK: redaction.py scrubbing, non-mutation, FIFO hooks passed")
+              print("OK: redaction.py scrubbing, cycles/depth/Mappings/case, FIFO hooks passed")
 
               # 10. cleanup_orphan_files (missing root, dry-run, --delete, 24h boundary, ref model)
               call_command("cleanup_orphan_files", delete=True)  # missing root exits 0
@@ -813,7 +1067,69 @@ jobs:
                       pass
                   else:
                       raise AssertionError("Expected CommandError for --dry-run --delete")
-              print("OK: cleanup_orphan_files, quota, FieldFile serving passed")
+
+                  # Regression: root PermissionError & NotADirectoryError propagate loudly
+                  for exc_cls in (PermissionError, NotADirectoryError):
+                      with mock.patch.object(default_storage, "listdir", side_effect=exc_cls("denied")):
+                          try:
+                              call_command("cleanup_orphan_files", stdout=io.StringIO())
+                          except exc_cls:
+                              pass
+                          else:
+                              raise AssertionError(f"Expected {exc_cls.__name__} to propagate")
+
+                  # Regression: empty/dot entries & trailing-slash subdir markers handled cleanly
+                  cleanup_mod = importlib.import_module(
+                      "apps.core.management.commands.cleanup_orphan_files"
+                  )
+
+                  def _mock_listdir(prefix):
+                      if prefix == "":
+                          return (["sub/", "", ".", ".."], ["", ".", "..", "root.txt"])
+                      if prefix == "sub":
+                          return ([], ["", ".", "..", "ref.txt"])
+                      raise AssertionError(f"Unexpected prefix: {prefix!r}")
+
+                  with mock.patch.object(default_storage, "listdir", side_effect=_mock_listdir):
+                      walked = cleanup_mod._walk_storage_files()
+                  assert walked == ["root.txt", "sub/ref.txt"], walked
+
+                  # Regression: local symlinks pointing outside MEDIA_ROOT are never followed/deleted
+                  outside_dir = Path(tmp_root.name) / "outside"
+                  outside_dir.mkdir()
+                  outside_file = outside_dir / "outside_secret.txt"
+                  outside_file.write_bytes(b"keep-me")
+                  old_ts = time.time() - 72 * 3600
+                  os.utime(outside_file, (old_ts, old_ts))
+                  outside_nested = outside_dir / "old_inside_ext.txt"
+                  outside_nested.write_bytes(b"keep-dir")
+                  os.utime(outside_nested, (old_ts, old_ts))
+                  sym_file = media_dir / "escape_link.txt"
+                  sym_file.symlink_to(outside_file)
+                  sym_dir = media_dir / "escape_dir"
+                  sym_dir.symlink_to(outside_dir)
+
+                  # Regression: referenced file with leading/trailing spaces preserved on --delete
+                  f_space = _mk(" space.txt ", b"keep-space", 72)
+                  CodeSequence.objects.create(prefix=" space.txt ", year=2024, last_value=0)
+
+                  # Regression: SuspiciousFileOperation caught safely in quota calculation
+                  with mock.patch.object(
+                      default_storage, "size", side_effect=SuspiciousFileOperation("bad")
+                  ):
+                      assert files_mod.get_lab_storage_usage_bytes(2025) == 0
+
+                  sym_buf = io.StringIO()
+                  call_command("cleanup_orphan_files", delete=True, stdout=sym_buf)
+                  sym_out = sym_buf.getvalue()
+                  assert "escape_link.txt" not in sym_out and "old_inside_ext.txt" not in sym_out
+                  assert outside_file.exists() and outside_file.read_bytes() == b"keep-me"
+                  assert outside_nested.exists() and outside_nested.read_bytes() == b"keep-dir"
+                  assert sym_file.is_symlink() and sym_dir.is_symlink()
+                  assert f_space.exists() and f_space.read_bytes() == b"keep-space"
+              print(
+                  "OK: cleanup_orphan_files (errors/markers/symlinks/spaces), quota, FieldFile passed"
+              )
 
               # 11. rotate_encryption_keys on live PG16 dynamic model (>500 rows, NULL/'', corrupt)
               class RotationProbe(CustomDataMixin):
@@ -943,10 +1259,134 @@ jobs:
                       pass
                   else:
                       raise AssertionError("Row 1 should not have been rotated to key3 after rollback")
+                  # Regression: real PG16 FOR UPDATE + CAS concurrency tests (update & clear-to-NULL)
+                  RotationProbe.objects.all().delete()
+                  f1_c = Fernet(key1.encode("ascii"))
+                  f2_c = Fernet(key2.encode("ascii"))
+                  r_upd = RotationProbe.objects.create(secret="old-secret", encrypted_data={"c": 1})
+                  r_clr = RotationProbe.objects.create(
+                      secret="must-stay-gone", encrypted_data={"c": 2}
+                  )
+                  new_ct_k1 = f1_c.encrypt(b"new-secret").decode("utf-8")
+
+                  def _run_concurrent_case(target_id, sql_stmt, sql_params):
+                      writer_conn = psycopg.connect(os.environ["DATABASE_URL"], autocommit=False)
+                      rot_errs = []
+
+                      def _rot_worker():
+                          try:
+                              call_command("rotate_encryption_keys", stdout=io.StringIO())
+                          except BaseException as exc:
+                              rot_errs.append(exc)
+                          finally:
+                              connections.close_all()
+
+                      try:
+                          with writer_conn.cursor() as wcur:
+                              wcur.execute(sql_stmt, sql_params)
+                          with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                              t = threading.Thread(target=_rot_worker)
+                              t.start()
+                              blocked = False
+                              deadline = time.monotonic() + 5.0
+                              while time.monotonic() < deadline and t.is_alive():
+                                  with connection.cursor() as mcur:
+                                      mcur.execute(
+                                          "SELECT COUNT(*) FROM pg_locks "
+                                          "WHERE NOT granted "
+                                          "AND locktype IN ('transactionid', 'tuple')"
+                                      )
+                                      if mcur.fetchone()[0] > 0:
+                                          blocked = True
+                                          break
+                                  time.sleep(0.05)
+                              assert blocked, f"rotate_encryption_keys did not wait on row lock for id={target_id}"
+                              writer_conn.commit()
+                              t.join(timeout=15)
+                          assert not t.is_alive(), "rotate_encryption_keys thread hung"
+                          assert not rot_errs, f"rotate_encryption_keys error: {rot_errs}"
+                      finally:
+                          writer_conn.close()
+
+                  _run_concurrent_case(
+                      r_upd.id,
+                      f"UPDATE {RotationProbe._meta.db_table} SET secret = %s WHERE id = %s",
+                      [new_ct_k1, r_upd.id],
+                  )
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                          [r_upd.id],
+                      )
+                      upd_raw = cur.fetchone()[0]
+                  assert f2_c.decrypt(upd_raw.encode("utf-8")) == b"new-secret"
+
+                  _run_concurrent_case(
+                      r_clr.id,
+                      f"UPDATE {RotationProbe._meta.db_table} SET secret = NULL WHERE id = %s",
+                      [r_clr.id],
+                  )
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                          [r_clr.id],
+                      )
+                      assert cur.fetchone()[0] is None
+
+                  # Verify FOR UPDATE + CAS SQL shape and rowcount == 0 skips counting
+                  RotationProbe.objects.all().delete()
+                  RotationProbe.objects.create(secret="cas-test", encrypted_data={"c": 3})
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                      with CaptureQueriesContext(connection) as rot_qctx:
+                          call_command("rotate_encryption_keys", stdout=io.StringIO())
+                  rot_sqls = [q["sql"].upper() for q in rot_qctx.captured_queries]
+                  assert any("FOR UPDATE" in s for s in rot_sqls), rot_sqls
+                  assert any(
+                      "UPDATE " in s and 'AND "SECRET" =' in s for s in rot_sqls
+                  ), rot_sqls
+
+                  rot_cmd = importlib.import_module(
+                      "apps.core.management.commands.rotate_encryption_keys"
+                  ).Command()
+                  orig_cur_cm = connection.cursor
+
+                  class _ZeroRowcountCursor:
+                      def __init__(self, inner_cm):
+                          self._inner_cm = inner_cm
+                          self._cur = None
+                          self.rowcount = 0
+
+                      def __enter__(self):
+                          self._cur = self._inner_cm.__enter__()
+                          return self
+
+                      def __exit__(self, *args):
+                          return self._inner_cm.__exit__(*args)
+
+                      def execute(self, sql_text, params=None):
+                          res = self._cur.execute(sql_text, params)
+                          self.rowcount = (
+                              0 if sql_text.upper().startswith("UPDATE ") else self._cur.rowcount
+                          )
+                          return res
+
+                      def fetchall(self):
+                          return self._cur.fetchall()
+
+                  with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                      with mock.patch.object(
+                          connection, "cursor", side_effect=lambda: _ZeroRowcountCursor(orig_cur_cm())
+                      ):
+                          assert (
+                              rot_cmd._rotate_column(RotationProbe._meta.db_table, "id", "secret")
+                              == 0
+                          )
               finally:
                   with connection.schema_editor() as editor:
                       editor.delete_model(RotationProbe)
-              print("OK: rotate_encryption_keys (505 rows, NULL/'', timestamp, corrupt) passed")
+              print(
+                  "OK: rotate_encryption_keys (505 rows, NULL/'', timestamp, corrupt, FOR UPDATE/CAS) passed"
+              )
 
               # 12. seed_openlims & bootstrap_db static + fail-fast checks
               seed_mod = importlib.import_module("apps.core.management.commands.seed_openlims")

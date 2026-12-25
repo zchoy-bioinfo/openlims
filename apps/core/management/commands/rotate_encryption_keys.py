@@ -51,7 +51,8 @@ def _discover_encrypted_targets() -> list[tuple[type[models.Model], str, str, st
 class Command(BaseCommand):
     help = (
         "Auto-discover EncryptedTextField/EncryptedJSONField columns and rotate ciphertext "
-        "in 500-row keyset batches using parameterized raw SQL."
+        "in 500-row PK-ordered FOR UPDATE batches using parameterized CAS raw SQL "
+        "(each batch commits independently)."
     )
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -110,7 +111,7 @@ class Command(BaseCommand):
                             sql.SQL(
                                 "SELECT {pk}, {col} FROM {table} "
                                 "WHERE {col} IS NOT NULL AND {col} <> '' "
-                                "ORDER BY {pk} ASC LIMIT %s"
+                                "ORDER BY {pk} ASC LIMIT %s FOR UPDATE"
                             )
                             .format(pk=pk_ident, col=col_ident, table=table_ident)
                             .as_string(raw_conn)
@@ -121,7 +122,7 @@ class Command(BaseCommand):
                             sql.SQL(
                                 "SELECT {pk}, {col} FROM {table} "
                                 "WHERE {pk} > %s AND {col} IS NOT NULL AND {col} <> '' "
-                                "ORDER BY {pk} ASC LIMIT %s"
+                                "ORDER BY {pk} ASC LIMIT %s FOR UPDATE"
                             )
                             .format(pk=pk_ident, col=col_ident, table=table_ident)
                             .as_string(raw_conn)
@@ -132,7 +133,7 @@ class Command(BaseCommand):
                     if not rows:
                         break
 
-                    updates: list[tuple[str, Any]] = []
+                    updates: list[tuple[str, Any, str]] = []
                     for pk_val, raw_val in rows:
                         last_pk = pk_val
                         has_cursor_pk = True
@@ -145,16 +146,18 @@ class Command(BaseCommand):
                                 f"Failed to rotate {table_name}.{col_name} for pk={pk_val}: "
                                 "invalid token or missing decrypting key."
                             ) from exc
-                        updates.append((new_token, pk_val))
+                        updates.append((new_token, pk_val, raw_val))
 
                     if updates:
                         update_sql = (
-                            sql.SQL("UPDATE {table} SET {col} = %s WHERE {pk} = %s")
+                            sql.SQL("UPDATE {table} SET {col} = %s WHERE {pk} = %s AND {col} = %s")
                             .format(table=table_ident, col=col_ident, pk=pk_ident)
                             .as_string(raw_conn)
                         )
-                        cursor.executemany(update_sql, updates)
-                        rotated_count += len(updates)
+                        for new_token, pk_val, old_token in updates:
+                            cursor.execute(update_sql, [new_token, pk_val, old_token])
+                            if cursor.rowcount == 1:
+                                rotated_count += 1
 
                     if len(rows) < BATCH_SIZE:
                         break

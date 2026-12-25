@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import logging
 import posixpath
 import re
+import stat
 import threading
+import unicodedata
 import urllib.parse
 import zipfile
 from dataclasses import dataclass
@@ -15,13 +18,21 @@ from typing import Any
 
 import filetype
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files.storage import default_storage
 from django.db import models
 from django.http import FileResponse
 
+logger = logging.getLogger(__name__)
+
 _UPLOAD_CHUNK_SIZE = 65536
 _MAGIC_HEADER_BYTES = 8192
+MAX_OOXML_ENTRIES = 1000
+MAX_OOXML_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
+MAX_OOXML_COMPRESSION_RATIO = 100
+_OOXML_RATIO_MIN_UNCOMPRESSED_BYTES = 1_048_576
+_OOXML_CONTENT_TYPES_ENTRY = "[Content_Types].xml"
+_OOXML_MACRO_ENTRIES_LOWER: frozenset[str] = frozenset({"word/vbaproject.bin", "xl/vbaproject.bin"})
 
 _TEXT_EXT_TO_MIME: dict[str, str] = {
     ".csv": "text/csv",
@@ -53,7 +64,8 @@ _OOXML_SENTINELS: dict[str, tuple[str, str]] = {
 }
 
 _CONTENT_TYPE_RE = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
-_UNSAFE_FILENAME_CHARS_RE = re.compile(r'[\x00-\x1f\x7f"\';:/\\]+')
+_UNSAFE_FILENAME_CHARS_RE = re.compile(r'["\';:/\\]+')
+_UPLOAD_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -77,11 +89,17 @@ def _normalize_storage_path(raw: Any) -> str:
     else:
         name = getattr(raw, "name", "")
         candidate = name if isinstance(name, str) else ""
-    cleaned = candidate.strip().replace("\\", "/").lstrip("/")
+    if not candidate or not candidate.strip():
+        return ""
+    cleaned = candidate.replace("\\", "/").lstrip("/")
     if not cleaned:
         return ""
+    if any(part == ".." for part in cleaned.split("/")):
+        return ""
     normalized = posixpath.normpath(cleaned)
-    return "" if normalized in ("", ".") else normalized
+    if normalized in ("", ".", "..") or normalized.startswith("../"):
+        return ""
+    return normalized
 
 
 def register_attachment_model(
@@ -154,6 +172,9 @@ def get_lab_storage_usage_bytes(lab: Any) -> int:
             seen_paths.add(normalized)
             try:
                 total_bytes += int(default_storage.size(normalized))
+            except SuspiciousFileOperation:
+                logger.warning("Skipping suspicious storage path during quota calculation.")
+                continue
             except (FileNotFoundError, OSError):
                 continue
     return total_bytes
@@ -162,12 +183,48 @@ def get_lab_storage_usage_bytes(lab: Any) -> int:
 def _inspect_ooxml_zip(uploaded_file: Any, ext: str) -> str | None:
     """Verify OOXML ZIP entries for .docx/.xlsx when filetype reports application/zip."""
     sentinel_entry, expected_mime = _OOXML_SENTINELS[ext]
-    uploaded_file.seek(0)
+    if not (hasattr(uploaded_file, "seek") and callable(uploaded_file.seek)):
+        return None
     try:
+        _rewind(uploaded_file)
         with zipfile.ZipFile(uploaded_file, "r") as zf:
-            if sentinel_entry in zf.namelist():
+            infos = zf.infolist()
+            if len(infos) > MAX_OOXML_ENTRIES:
+                return None
+
+            seen_names: set[str] = set()
+            total_uncompressed = 0
+            total_compressed = 0
+
+            for info in infos:
+                name = info.filename
+                if name in seen_names:
+                    return None
+                seen_names.add(name)
+
+                if name.lower() in _OOXML_MACRO_ENTRIES_LOWER:
+                    return None
+                if (info.external_attr >> 16) & 0o170000 == stat.S_IFLNK:
+                    return None
+                if info.file_size < 0 or info.compress_size < 0:
+                    return None
+                if info.file_size > 0 and info.compress_size == 0:
+                    return None
+
+                total_uncompressed += info.file_size
+                total_compressed += info.compress_size
+                if total_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
+                    return None
+
+            if total_uncompressed > _OOXML_RATIO_MIN_UNCOMPRESSED_BYTES and (
+                total_compressed == 0
+                or total_uncompressed > total_compressed * MAX_OOXML_COMPRESSION_RATIO
+            ):
+                return None
+
+            if _OOXML_CONTENT_TYPES_ENTRY in seen_names and sentinel_entry in seen_names:
                 return expected_mime
-    except (zipfile.BadZipFile, OSError, ValueError):
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
         return None
     return None
 
@@ -186,6 +243,10 @@ def validate_and_hash_upload(
 
     Returns canonical tuple ``(content_type, sha256_hex, size_bytes)``.
     Always rewinds seekable streams back to offset 0 in ``finally``.
+
+    Callers enforcing strict per-lab storage quotas must serialize the quota check
+    and attachment record creation per ``lab`` (for example, by locking the
+    ``Lab`` row with ``select_for_update()`` inside ``transaction.atomic()``).
     """
     max_bytes = int(settings.OPENLIMS_MAX_UPLOAD_BYTES)
     max_lab_bytes = int(settings.OPENLIMS_MAX_LAB_STORAGE_BYTES)
@@ -193,7 +254,12 @@ def validate_and_hash_upload(
     allowed_mimes = set(settings.OPENLIMS_ALLOWED_UPLOAD_MIME_TYPES)
 
     raw_name = getattr(uploaded_file, "name", None)
-    if not isinstance(raw_name, str) or not raw_name.strip() or "\x00" in raw_name:
+    if (
+        not isinstance(raw_name, str)
+        or not raw_name.strip()
+        or _UPLOAD_CONTROL_CHARS_RE.search(raw_name) is not None
+        or raw_name.endswith(("/", "\\"))
+    ):
         raise ValidationError("Invalid upload filename.", code="invalid_filename")
 
     ext = PurePosixPath(raw_name.replace("\\", "/")).suffix.lower()
@@ -309,15 +375,28 @@ def _sanitize_download_filename(original_filename: str) -> tuple[str, str]:
     normalized = original_filename.replace("\\", "/")
     segments = [seg for seg in normalized.split("/") if seg]
     basename = segments[-1] if segments else ""
-    cleaned = _UNSAFE_FILENAME_CHARS_RE.sub("", basename)
+    without_controls = "".join(
+        ch for ch in basename if unicodedata.category(ch) not in {"Cc", "Cf"}
+    )
+    cleaned = _UNSAFE_FILENAME_CHARS_RE.sub("", without_controls)
     while ".." in cleaned:
         cleaned = cleaned.replace("..", "")
     cleaned = cleaned.strip(" .")
     if not cleaned:
         return ("download", "download")
-    ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip(" .")
-    if not ascii_only:
-        ascii_only = "download"
+
+    stem, dot, ext = cleaned.rpartition(".")
+    if dot:
+        ascii_stem = stem.encode("ascii", "ignore").decode("ascii").strip(" .")
+        ascii_ext = ext.encode("ascii", "ignore").decode("ascii").strip(" .")
+        if ascii_stem and ascii_ext:
+            ascii_only = f"{ascii_stem}.{ascii_ext}"
+        elif ascii_ext:
+            ascii_only = f"download.{ascii_ext}"
+        else:
+            ascii_only = ascii_stem or "download"
+    else:
+        ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip(" .") or "download"
     return (ascii_only, cleaned)
 
 
