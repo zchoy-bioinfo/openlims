@@ -1,0 +1,2099 @@
+=== PYTHON ===
+3.12.16 (main, Oct 26 2026, 02:48:44) [GCC 15.2.0]
+
+=== PACKAGE VERSIONS ===
+django==5.2.20
+djangorestframework==3.18.3
+drf-spectacular==0.30.0
+drf-spectacular-sidecar==2026.10.1
+django-filter==26.2
+django-allauth==65.23.3
+dj-database-url==3.2.0
+django-csp==4.0
+psycopg==3.3.11
+psycopg-binary==3.3.11
+psycopg-pool==3.3.4
+argon2-cffi==25.1.0
+whitenoise==6.12.0
+django-storages==1.14.6
+filetype==1.2.0
+cryptography==51.0.1
+gunicorn==27.0.1
+uvicorn==0.58.0
+uvicorn-worker==0.4.0
+starlette==1.11.2
+httpx==0.29.0
+jsonschema==4.26.0
+markdown==3.11.5
+nh3==0.3.8
+packaging==26.4
+mcp==1.30.0
+fido2==2.3.0
+pytest==9.2.0
+pytest-django==4.14.0
+pytest-asyncio==1.5.0
+factory-boy==3.3.3
+ruff==0.17.8
+
+=== PSYCOPG_POOL IMPORT CHECK ===
+psycopg_pool importable: 3.3.4
+
+=== TAILWIND v3.4.17 SHA256SUMS ===
+69b1378b8133192d7d2feb12a116fa12d035594f58db3eff215879e4ad8cf39b  ./tailwindcss-linux-arm64
+704e7d91afba6e1f630889afd0d7db36b4634e628512cc141d504a5beae28860  ./tailwindcss-linux-armv7
+7d24f7fa191d2193b78cd5f5a42a6093e14409521908529f42d80b11fde1f1d4  ./tailwindcss-linux-x64
+a1d0c7985759accca0bf12e51ac1dcbf0f6cf2fffb62e6e0f62d091c477a10a3  ./tailwindcss-macos-arm64
+6cbdad74be776c087ffa5e9a057512c54898f9fe8828d3362212dfe32fc933a3  ./tailwindcss-macos-x64
+76f516476784c00f1562160b5758e3d8f0e6c48957efb26b5b50fbdfd76aa382  ./tailwindcss-windows-arm64.exe
+67f1c5e3f5a03406a7bf5badf5ada09b79f3ae78ec43450c15f7e983068da346  ./tailwindcss-windows-x64.exe
+
+=== INFO: CheckConstraint.__init__ ===
+(self, *, name, condition=None, check=None, violation_error_code=None, violation_error_message=None)
+
+=== SOURCE: allauth.mfa.totp.internal.auth.TOTP ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/totp/internal/auth.py
+class TOTP:
+    def __init__(self, instance: Authenticator) -> None:
+        self.instance = instance
+
+    @classmethod
+    def activate(cls, user: AbstractBaseUser, secret: str) -> TOTP:
+        instance = Authenticator(
+            user=user,  # type:ignore[misc]
+            type=Authenticator.Type.TOTP,
+            data={"secret": encrypt(secret)},
+        )
+        instance.save()
+        return cls(instance)
+
+    def validate_code(self, code: str) -> bool:
+        if _is_insecure_bypass(code):
+            return True
+
+        secret = decrypt(self.instance.data["secret"])
+        valid = validate_totp_code(secret, code)
+        if not valid:
+            return False
+        return self._mark_code_used(code)
+
+    def _get_used_cache_key(self, code: str) -> str:
+        return f"allauth.mfa.totp.used?user={self.instance.user_id}&code={normalize_user_code(code)}"
+
+    def _mark_code_used(self, code: str) -> bool:
+        # A code remains valid for every counter in the tolerance window, so
+        # the used-code marker must cover the entire window.
+        timeout = app_settings.TOTP_PERIOD * (2 * app_settings.TOTP_TOLERANCE + 1)
+        return cache.add(self._get_used_cache_key(code), "y", timeout=timeout)
+
+
+=== SOURCE: allauth.account.reauthentication.did_recently_authenticate ===
+ERROR inspecting allauth.account.reauthentication.did_recently_authenticate: ModuleNotFoundError: No module named 'allauth.account.reauthentication'
+
+=== SOURCE: DefaultSocialAccountAdapter.list_apps ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def list_apps(
+        self, request: HttpRequest, provider=None, client_id=None
+    ) -> list[SocialApp]:
+        """SocialApp's can be setup in the database, or, via
+        `settings.SOCIALACCOUNT_PROVIDERS`.  This methods returns a uniform list
+        of all known apps matching the specified criteria, and blends both
+        (db/settings) sources of data.
+        """
+        # NOTE: Avoid loading models at top due to registry boot...
+        from allauth.socialaccount.models import SocialApp
+
+        # Map provider to the list of apps.
+        provider_to_apps: dict = {}
+
+        # First, populate it with the DB backed apps.
+        if request:
+            db_apps = SocialApp.objects.on_site(request)
+        else:
+            db_apps = SocialApp.objects.all()
+        if provider:
+            db_apps = db_apps.filter(Q(provider=provider) | Q(provider_id=provider))
+        if client_id:
+            db_apps = db_apps.filter(client_id=client_id)
+        for app in db_apps:
+            apps = provider_to_apps.setdefault(app.provider, [])
+            apps.append(app)
+
+        # Then, extend it with the settings backed apps.
+        settings_apps = _build_apps_from_settings(
+            provider=provider, client_id=client_id
+        )
+        for p, apps in settings_apps.items():
+            provider_to_apps.setdefault(p, []).extend(apps)
+
+        # Flatten the list of apps.
+        apps = []
+        for provider_apps in provider_to_apps.values():
+            apps.extend(provider_apps)
+        return apps
+
+
+=== SOURCE: DefaultSocialAccountAdapter.is_open_for_signup ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def is_open_for_signup(
+        self, request: HttpRequest, sociallogin: SocialLogin
+    ) -> bool:
+        """
+        Checks whether or not the site is open for signups.
+
+        Next to simply returning True/False you can also intervene the
+        regular flow by raising an ImmediateHttpResponse
+        """
+        return get_account_adapter(request).is_open_for_signup(request)
+
+
+=== SOURCE: allauth.mfa.utils ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/utils.py
+from __future__ import annotations
+
+from django.contrib.auth.base_user import AbstractBaseUser
+
+from allauth.mfa.adapter import get_adapter
+
+
+def encrypt(text: str) -> str:
+    return get_adapter().encrypt(text)
+
+
+def decrypt(encrypted_text: str) -> str:
+    return get_adapter().decrypt(encrypted_text)
+
+
+def is_mfa_enabled(user: AbstractBaseUser, types=None) -> bool:
+    return get_adapter().is_mfa_enabled(user, types=types)
+
+
+=== SOURCE: allauth.mfa.models.Authenticator ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/models.py
+class Authenticator(models.Model):
+    class Type(models.TextChoices):
+        RECOVERY_CODES = "recovery_codes", _("Recovery codes")
+        TOTP = "totp", _("TOTP Authenticator")
+        WEBAUTHN = "webauthn", _("WebAuthn")
+
+    objects = AuthenticatorManager()
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    type = models.CharField(max_length=20, choices=Type.choices)
+    data = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(
+                fields=["user", "type"],
+                name="unique_authenticator_type",
+                condition=Q(
+                    type__in=(
+                        "totp",
+                        "recovery_codes",
+                    )
+                ),
+            )
+        ]
+
+    def __str__(self) -> str:
+        if self.type == self.Type.WEBAUTHN:
+            return self.wrap().name
+        return self.get_type_display()
+
+    def wrap(self):
+        from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
+        from allauth.mfa.totp.internal.auth import TOTP
+        from allauth.mfa.webauthn.internal.auth import WebAuthn
+
+        return {
+            self.Type.TOTP: TOTP,
+            self.Type.RECOVERY_CODES: RecoveryCodes,
+            self.Type.WEBAUTHN: WebAuthn,
+        }[self.type](self)
+
+    def record_usage(self) -> None:
+        self.last_used_at = timezone.now()
+        self.save(update_fields=["last_used_at"])
+
+
+=== INFO: SocialApp fields ===
+socialtoken: ManyToOneRel (null=True, blank=None, max_length=None)
+id: AutoField (null=False, blank=True, max_length=None)
+provider: CharField (null=False, blank=False, max_length=30)
+provider_id: CharField (null=False, blank=True, max_length=200)
+name: CharField (null=False, blank=False, max_length=40)
+client_id: CharField (null=False, blank=False, max_length=191)
+secret: CharField (null=False, blank=True, max_length=191)
+key: CharField (null=False, blank=True, max_length=191)
+settings: JSONField (null=False, blank=True, max_length=None)
+
+=== INFO: allauth settings & sites requirement ===
+allauth.__version__=65.23.3
+django.contrib.sites installed=False
+acc.LOGIN_METHODS=frozenset({<LoginMethod.EMAIL: 'email'>})
+acc.SIGNUP_FIELDS={'email': {'required': True}}
+acc.USER_MODEL_USERNAME_FIELD=None
+acc.EMAIL_VERIFICATION=EmailVerificationMethod.OPTIONAL
+sa.APPS=MISSING
+sa.PROVIDERS={}
+SocialApp M2M sites field present=False
+DefaultSocialAccountAdapter methods=['authenticate_by_email', 'can_authenticate_by_email', 'deserialize_instance', 'error_messages', 'generate_state_param', 'get_app', 'get_connect_redirect_url', 'get_provider', 'get_requests_session', 'get_signup_form_initial_data', 'is_auto_signup_allowed', 'is_email_verified', 'is_open_for_signup', 'list_apps', 'list_providers', 'new_user', 'on_authentication_error', 'populate_user', 'pre_social_login', 'save_user', 'send_notification_mail', 'serialize_instance', 'validate_disconnect', 'validation_error']
+
+=== INFO: allauth.urls.urlpatterns ===
+<URLResolver <module 'allauth.account.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/urls.py'> (None:None) ''>
+<URLResolver <module 'allauth.mfa.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/urls.py'> (None:None) '2fa/'>
+<URLResolver <module 'allauth.socialaccount.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/urls.py'> (None:None) '3rdparty/'>
+<URLPattern 'social/login/cancelled/'>
+<URLPattern 'social/login/error/'>
+<URLPattern 'social/signup/'>
+<URLPattern 'social/connections/'>
+<URLResolver <URLResolver list> (None:None) 'oidc/'>
+
+=== INFO: allauth.account.urls.urlpatterns ===
+<URLPattern 'login/' [name='account_login']>
+<URLPattern 'logout/' [name='account_logout']>
+<URLPattern 'inactive/' [name='account_inactive']>
+<URLPattern 'signup/' [name='account_signup']>
+<URLPattern 'reauthenticate/' [name='account_reauthenticate']>
+<URLPattern 'reauthenticate/code/' [name='account_request_reauthentication_code']>
+<URLPattern 'reauthenticate/code/confirm/' [name='account_confirm_reauthentication_code']>
+<URLPattern 'email/' [name='account_email']>
+<URLPattern 'confirm-email/' [name='account_email_verification_sent']>
+<URLPattern 'password/change/' [name='account_change_password']>
+<URLPattern 'password/set/' [name='account_set_password']>
+<URLPattern 'password/reset/' [name='account_reset_password']>
+<URLPattern 'login/code/confirm/' [name='account_confirm_login_code']>
+<URLPattern '^confirm-email/(?P<key>[-:\w]+)/$' [name='account_confirm_email']>
+<URLPattern 'password/reset/key/done/' [name='account_reset_password_from_key_done']>
+<URLPattern '^password/reset/key/(?P<uidb36>[0-9A-Za-z]+)-(?P<key>.+)/$' [name='account_reset_password_from_key']>
+<URLPattern 'password/reset/done/' [name='account_reset_password_done']>
+
+=== INFO: allauth.mfa.urls.urlpatterns ===
+<URLResolver <module 'allauth.mfa.base.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/base/urls.py'> (None:None) ''>
+<URLResolver <module 'allauth.mfa.totp.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/totp/urls.py'> (None:None) 'totp/'>
+<URLResolver <module 'allauth.mfa.recovery_codes.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/recovery_codes/urls.py'> (None:None) 'recovery-codes/'>
+<URLResolver <module 'allauth.mfa.webauthn.urls' from '/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/webauthn/urls.py'> (None:None) 'webauthn/'>
+
+=== INFO: allauth.mfa.base.urls.urlpatterns ===
+<URLPattern '' [name='mfa_index']>
+<URLPattern 'authenticate/' [name='mfa_authenticate']>
+<URLPattern 'reauthenticate/' [name='mfa_reauthenticate']>
+
+=== INFO: allauth.mfa.totp.urls.urlpatterns ===
+<URLPattern 'activate/' [name='mfa_activate_totp']>
+<URLPattern 'deactivate/' [name='mfa_deactivate_totp']>
+
+=== INFO: allauth.mfa.webauthn.urls.urlpatterns ===
+<URLPattern '' [name='mfa_list_webauthn']>
+<URLPattern 'add/' [name='mfa_add_webauthn']>
+<URLPattern 'reauthenticate/' [name='mfa_reauthenticate_webauthn']>
+<URLResolver <URLPattern list> (None:None) 'keys/<int:pk>/'>
+
+=== INFO: LoginView.template_name ===
+account/login.html
+
+=== INFO: MFA base.views.IndexView ===
+<class 'allauth.mfa.base.views.IndexView'> template=mfa/index.html
+
+=== SOURCE: allauth.mfa.base.views.IndexView ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/base/views.py
+@method_decorator(login_required, name="dispatch")
+class IndexView(TemplateView):
+    template_name = f"mfa/index.{account_settings.TEMPLATE_EXTENSION}"
+
+    def get_context_data(self, **kwargs) -> dict:
+        ret = super().get_context_data(**kwargs)
+        authenticators: dict = {}
+        user = authenticated_user(self.request)
+        for auth in Authenticator.objects.filter(user_id=user.pk):
+            if auth.type == Authenticator.Type.WEBAUTHN:
+                auths = authenticators.setdefault(auth.type, [])
+                auths.append(auth.wrap())
+            else:
+                authenticators[auth.type] = auth.wrap()
+        ret["authenticators"] = authenticators
+        ret["MFA_SUPPORTED_TYPES"] = app_settings.SUPPORTED_TYPES
+        ret["MFA_RECOVERY_CODES_SHOW_ONCE"] = app_settings.RECOVERY_CODES_SHOW_ONCE
+        ret["is_mfa_enabled"] = is_mfa_enabled(authenticated_user(self.request))
+        return ret
+
+
+=== SOURCE: allauth.account.middleware.AccountMiddleware ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/middleware.py
+@sync_and_async_middleware
+def AccountMiddleware(get_response):
+    if iscoroutinefunction(get_response):
+
+        async def async_middleware(request: HttpRequest):
+            request.allauth = SimpleNamespace()  # type:ignore[attr-defined]
+            with context.request_context(request):
+                response = await get_response(request)
+                if _should_redirect_accounts(request, response):
+                    response = await _aredirect_accounts(request)
+                return response
+
+        middleware = async_middleware
+    else:
+
+        def sync_middleware(request: HttpRequest):
+            request.allauth = SimpleNamespace()  # type:ignore[attr-defined]
+            with context.request_context(request):
+                response = get_response(request)
+                if _should_redirect_accounts(request, response):
+                    response = _redirect_accounts(request)
+                return response
+
+        middleware = sync_middleware
+
+    def process_exception(request: HttpRequest, exception):
+        if isinstance(exception, ImmediateHttpResponse):
+            return exception.response
+        elif isinstance(exception, ReauthenticationRequired):
+            return _handle_reauthentication_required(request)
+
+    middleware.process_exception = process_exception
+    return middleware
+
+
+=== SOURCE: csp.middleware.CSPMiddleware ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/csp/middleware.py
+class CSPMiddleware(MiddlewareMixin):
+    """
+    Implements the Content-Security-Policy response header, which
+    conforming user-agents can use to restrict the permitted sources
+    of various content.
+
+    See http://www.w3.org/TR/CSP/
+
+    Can be customised by subclassing and extending the get_policy_parts method.
+    """
+
+    def _make_nonce(self, request: HttpRequest) -> str:
+        # Ensure that any subsequent calls to request.csp_nonce return the same value
+        stored_nonce = getattr(request, "_csp_nonce", None)
+        if isinstance(stored_nonce, str):
+            return stored_nonce
+        nonce = base64.b64encode(os.urandom(16)).decode("ascii")
+        setattr(request, "_csp_nonce", nonce)
+        return nonce
+
+    @staticmethod
+    def _csp_nonce_post_response() -> None:
+        raise CSPNonceError(
+            "The 'csp_nonce' attribute is not available after the CSP header has been written. Consider adjusting your MIDDLEWARE order."
+        )
+
+    def process_request(self, request: HttpRequest) -> None:
+        nonce = partial(self._make_nonce, request)
+        setattr(request, "csp_nonce", CheckableLazyObject(nonce))
+
+    def process_response(self, request: HttpRequest, response: HttpResponseBase) -> HttpResponseBase:
+        # Check for debug view
+        exempted_debug_codes = (
+            http_client.INTERNAL_SERVER_ERROR,
+            http_client.NOT_FOUND,
+        )
+        if response.status_code in exempted_debug_codes and settings.DEBUG:
+            return response
+
+        policy_parts = self.get_policy_parts(request=request, response=response)
+        csp = build_policy(**asdict(policy_parts))
+        if csp:
+            # Only set header if not already set and not an excluded prefix and not exempted.
+            is_not_exempt = getattr(response, "_csp_exempt", False) is False
+            no_header = HEADER not in response
+            policy = getattr(settings, "CONTENT_SECURITY_POLICY", None) or {}
+            prefixes = policy.get("EXCLUDE_URL_PREFIXES", None) or ()
+            is_not_excluded = not request.path_info.startswith(tuple(prefixes))
+            if no_header and is_not_exempt and is_not_excluded:
+                response[HEADER] = csp
+
+        policy_parts_ro = self.get_policy_parts(request=request, response=response, report_only=True)
+        csp_ro = build_policy(**asdict(policy_parts_ro), report_only=True)
+        if csp_ro:
+            # Only set header if not already set and not an excluded prefix and not exempted.
+            is_not_exempt = getattr(response, "_csp_exempt_ro", False) is False
+            no_header = HEADER_REPORT_ONLY not in response
+            policy = getattr(settings, "CONTENT_SECURITY_POLICY_REPORT_ONLY", None) or {}
+            prefixes = policy.get("EXCLUDE_URL_PREFIXES", None) or ()
+            is_not_excluded = not request.path_info.startswith(tuple(prefixes))
+            if no_header and is_not_exempt and is_not_excluded:
+                response[HEADER_REPORT_ONLY] = csp_ro
+
+        # Once we've written the header, accessing the `request.csp_nonce` will no longer trigger
+        # the nonce to be added to the header. Instead we throw an error here to catch this since
+        # this has security implications.
+        if getattr(request, "_csp_nonce", None) is None:
+            setattr(request, "csp_nonce", CheckableLazyObject(self._csp_nonce_post_response))
+
+        return response
+
+    def build_policy(self, request: HttpRequest, response: HttpResponseBase) -> str:
+        warnings.warn("deprecated in favor of get_policy_parts", DeprecationWarning)
+        policy_parts = self.get_policy_parts(request=request, response=response, report_only=False)
+        return build_policy(**asdict(policy_parts))
+
+    def build_policy_ro(self, request: HttpRequest, response: HttpResponseBase) -> str:
+        warnings.warn("deprecated in favor of get_policy_parts", DeprecationWarning)
+        policy_parts_ro = self.get_policy_parts(request=request, response=response, report_only=True)
+        return build_policy(**asdict(policy_parts_ro), report_only=True)
+
+    def get_policy_parts(
+        self,
+        request: HttpRequest,
+        response: HttpResponseBase,
+        report_only: bool = False,
+    ) -> PolicyParts:
+        if report_only:
+            config = getattr(response, "_csp_config_ro", None)
+            update = getattr(response, "_csp_update_ro", None)
+            replace = getattr(response, "_csp_replace_ro", None)
+        else:
+            config = getattr(response, "_csp_config", None)
+            update = getattr(response, "_csp_update", None)
+            replace = getattr(response, "_csp_replace", None)
+
+        nonce = getattr(request, "_csp_nonce", None)
+
+        return PolicyParts(config, update, replace, nonce)
+
+
+=== INFO: allauth.account.app_settings source check ===
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/app_settings.py
+
+=== SOURCE: allauth.account.adapter.DefaultAccountAdapter.is_open_for_signup ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/adapter.py
+    def is_open_for_signup(self, request: HttpRequest) -> bool:
+        """
+        Checks whether or not the site is open for signups.
+
+        Next to simply returning True/False you can also intervene the
+        regular flow by raising an ImmediateHttpResponse
+        """
+        return app_settings.SIGNUP_ENABLED
+
+
+=== INFO: allauth.socialaccount.providers.openid_connect ===
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/providers/openid_connect/provider.py
+
+=== INFO: allauth.socialaccount.models.SocialAccount fields ===
+socialtoken: ManyToOneRel
+id: AutoField
+user: ForeignKey
+provider: CharField
+uid: CharField
+last_login: DateTimeField
+date_joined: DateTimeField
+extra_data: JSONField
+
+=== INFO: allauth.mfa.app_settings ===
+['_T']
+
+=== INFO: allauth.mfa.models.Authenticator.Type ===
+[Authenticator.Type.RECOVERY_CODES, Authenticator.Type.TOTP, Authenticator.Type.WEBAUTHN]
+
+=== INFO: django.allauth site check in list_apps ===
+class SocialAppManager(models.Manager):
+    def on_site(self, request: HttpRequest):
+        if allauth.app_settings.SITES_ENABLED:
+            site = get_current_site(request)
+            return self.filter(sites__id=site.id)  # type:ignore[union-attr]
+        return self.all()
+
+
+=== SOURCE: DefaultSocialAccountAdapter.pre_social_login ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def pre_social_login(self, request: HttpRequest, sociallogin: SocialLogin) -> None:
+        """
+        Invoked just after a user successfully authenticates via a
+        social provider, but before the login is actually processed
+        (and before the pre_social_login signal is emitted).
+
+        You can use this hook to intervene, e.g. abort the login by
+        raising an ImmediateHttpResponse
+
+        Why both an adapter hook and the signal? Intervening in
+        e.g. the flow from within a signal handler is bad -- multiple
+        handlers may be active and are executed in undetermined order.
+        """
+        pass
+
+
+=== SOURCE: DefaultSocialAccountAdapter.populate_user ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def populate_user(self, request: HttpRequest, sociallogin: SocialLogin, data):
+        """
+        Hook that can be used to further populate the user instance.
+
+        For convenience, we populate several common fields.
+
+        Note that the user instance being populated represents a
+        suggested User instance that represents the social user that is
+        in the process of being logged in.
+
+        The User instance need not be completely valid and conflict
+        free. For example, verifying whether or not the username
+        already exists, is not a responsibility.
+        """
+        username = data.get("username")
+        first_name = data.get("first_name")
+        last_name = data.get("last_name")
+        email = data.get("email")
+        name = data.get("name")
+        user = sociallogin.user
+        assert user  # nosec
+        user_username(user, username or "")
+        user_email(user, valid_email_or_none(email) or "")
+        name_parts = (name or "").partition(" ")
+        user_field(user, "first_name", first_name or name_parts[0])
+        user_field(user, "last_name", last_name or name_parts[2])
+        return user
+
+
+=== SOURCE: DefaultSocialAccountAdapter.save_user ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def save_user(self, request: HttpRequest, sociallogin: SocialLogin, form=None):
+        """
+        Saves a newly signed up social login. In case of auto-signup,
+        the signup form is not available.
+        """
+        u = sociallogin.user
+        assert u  # nosec
+        u.set_unusable_password()
+        account_adapter = get_account_adapter()
+        if form:
+            account_adapter.save_user(request, u, form)
+        else:
+            account_adapter.populate_username(request, u)
+        sociallogin.save(request)
+        return u
+
+
+=== SOURCE: DefaultSocialAccountAdapter.is_auto_signup_allowed ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def is_auto_signup_allowed(
+        self, request: HttpRequest, sociallogin: SocialLogin
+    ) -> bool:
+        # If email is specified, check for duplicate and if so, no auto signup.
+        auto_signup = app_settings.AUTO_SIGNUP
+        return auto_signup
+
+
+=== SOURCE: DefaultSocialAccountAdapter.is_email_verified ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def is_email_verified(self, provider, email) -> bool:
+        """
+        Returns ``True`` iff the given email encountered during a social
+        login for the given provider is to be assumed verified.
+
+        This can be configured with a ``"verified_email"`` key in the provider
+        app settings, or a ``"VERIFIED_EMAIL"`` in the global provider settings
+        (``SOCIALACCOUNT_PROVIDERS``).  Both can be set to ``False`` or
+        ``True``, or, a list of domains to match email addresses against.
+        """
+        verified_email = None
+        if provider.app:
+            verified_email = provider.app.settings.get("verified_email")
+        if verified_email is None:
+            settings = provider.get_settings()
+            verified_email = settings.get("VERIFIED_EMAIL", False)
+        if isinstance(verified_email, bool):
+            pass
+        elif isinstance(verified_email, list):
+            email_domain = email.partition("@")[2].lower()
+            verified_domains = [d.lower() for d in verified_email]
+            verified_email = email_domain in verified_domains
+        else:
+            raise ImproperlyConfigured("verified_email wrongly configured")
+        return verified_email
+
+
+=== SOURCE: DefaultSocialAccountAdapter.new_user ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def new_user(self, request: HttpRequest, sociallogin: SocialLogin):
+        """
+        Instantiates a new User instance.
+        """
+        return get_account_adapter().new_user(request)
+
+
+=== SOURCE: DefaultSocialAccountAdapter.authenticate_by_email ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def authenticate_by_email(
+        self, sociallogin: SocialLogin
+    ) -> tuple[AbstractUser, str] | None:
+        """
+        Attempts to authenticate an existing user by matching verified email
+        addresses from the social login against local accounts.
+
+        Returns a tuple of ``(user, email)`` if a match is found, or ``None``
+        if authentication by email is not possible.
+        """
+        emails = [e.email for e in sociallogin.email_addresses if e.verified]
+        for email in emails:
+            if not self.can_authenticate_by_email(sociallogin, email):
+                continue
+            users = filter_users_by_email(email, prefer_verified=True, for_login=True)
+            if users:
+                return users[0], email
+        return None
+
+
+=== SOURCE: DefaultSocialAccountAdapter.can_authenticate_by_email ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/adapter.py
+    def can_authenticate_by_email(self, login: SocialLogin, email: str) -> bool:
+        """
+        Returns ``True`` if  authentication by email is active for this login/email.
+
+        This can be configured with a ``"email_authentication"`` key in the provider
+        app settings, or a ``"EMAIL_AUTHENTICATION"`` in the global provider settings
+        (``SOCIALACCOUNT_PROVIDERS``).
+        """
+        ret: bool | None = None
+        provider = login.provider
+        if provider.app:
+            ret = provider.app.settings.get("email_authentication")
+        if ret is None:
+            ret = app_settings.EMAIL_AUTHENTICATION or provider.get_settings().get(
+                "EMAIL_AUTHENTICATION", False
+            )
+        return ret or False
+
+
+=== SOURCE: DefaultAccountAdapter.respond_user_inactive ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/adapter.py
+    def respond_user_inactive(
+        self, request: HttpRequest, user: AbstractBaseUser
+    ) -> HttpResponse:
+        return headed_redirect_response("account_inactive")
+
+
+=== SOURCE: DefaultMFAAdapter.is_mfa_enabled ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/adapter.py
+    def is_mfa_enabled(self, user: AbstractBaseUser, types=None) -> bool:
+        """
+        Returns ``True`` if (and only if) the user has 2FA enabled.
+        """
+        if user.is_anonymous:
+            return False
+        qs = Authenticator.objects.filter(user_id=user.pk)
+        if types is not None:
+            qs = qs.filter(type__in=types)
+        return qs.exists()
+
+
+=== SOURCE: allauth.mfa.adapter.DefaultMFAAdapter ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/adapter.py
+class DefaultMFAAdapter(BaseAdapter):
+    """The adapter class allows you to override various functionality of the
+    ``allauth.mfa`` app.  To do so, point ``settings.MFA_ADAPTER`` to your own
+    class that derives from ``DefaultMFAAdapter`` and override the behavior by
+    altering the implementation of the methods according to your own needs.
+    """
+
+    error_messages = {
+        "add_email_blocked": _(
+            "You cannot add an email address to an account protected by two-factor authentication."
+        ),
+        "cannot_delete_authenticator": _(
+            "You cannot deactivate two-factor authentication."
+        ),
+        "cannot_generate_recovery_codes": _(
+            "You cannot generate recovery codes without having two-factor authentication enabled."
+        ),
+        "incorrect_code": _("Incorrect code."),
+        "unverified_email": _(
+            "You cannot activate two-factor authentication until you have verified your email address."
+        ),
+    }
+    "The error messages that can occur as part of MFA form handling."
+
+    def get_totp_label(self, user: AbstractBaseUser) -> str:
+        """Returns the label used for representing the given user in a TOTP QR
+        code.
+        """
+        return self._get_user_identifier(user)
+
+    def _get_user_identifier(self, user: AbstractBaseUser) -> str:
+        """Human-palatable identifier for a user account. It is intended only
+        for display.
+        """
+        label = user_email(user)
+        if not label:
+            label = user_username(user)
+        if not label:
+            label = str(user)
+        return label
+
+    def get_totp_issuer(self) -> str:
+        """Returns the TOTP issuer name that will be contained in the TOTP QR
+        code.
+        """
+        issuer = app_settings.TOTP_ISSUER
+        if not issuer:
+            issuer = self._get_site_name()
+        return issuer
+
+    def build_totp_url(self, user: AbstractBaseUser, secret: str) -> str:
+        label = self.get_totp_label(user)
+        issuer = self.get_totp_issuer()
+        params = {
+            "secret": secret,
+            # This is the default
+            # "algorithm": "SHA1",
+            "issuer": issuer,
+        }
+        if app_settings.TOTP_DIGITS != 6:
+            params["digits"] = app_settings.TOTP_DIGITS
+        if app_settings.TOTP_PERIOD != 30:
+            params["period"] = app_settings.TOTP_PERIOD
+        return f"otpauth://totp/{quote(label)}?{urlencode(params, quote_via=quote)}"
+
+    def build_totp_svg(self, url: str) -> str:
+        import qrcode
+        from qrcode.image.svg import SvgPathImage
+
+        img = qrcode.make(url, image_factory=SvgPathImage)
+        buf = BytesIO()
+        img.save(buf)
+        return buf.getvalue().decode("utf8")
+
+    def _get_site_name(self) -> str:
+        if allauth_settings.SITES_ENABLED:
+            from django.contrib.sites.models import Site
+
+            return Site.objects.get_current(context.request).name
+        else:
+            return context.request.get_host()
+
+    def encrypt(self, text: str) -> str:
+        """Secrets such as the TOTP key are stored in the database.  This
+        hook can be used to encrypt those so that they are not stored in the
+        clear in the database.
+        """
+        return text
+
+    def decrypt(self, encrypted_text: str) -> str:
+        """Counter part of ``encrypt()``."""
+        text = encrypted_text
+        return text
+
+    def can_delete_authenticator(self, authenticator: Authenticator) -> bool:
+        return True
+
+    def send_notification_mail(self, *args, **kwargs) -> None:
+        return get_account_adapter().send_notification_mail(*args, **kwargs)
+
+    def is_mfa_enabled(self, user: AbstractBaseUser, types=None) -> bool:
+        """
+        Returns ``True`` if (and only if) the user has 2FA enabled.
+        """
+        if user.is_anonymous:
+            return False
+        qs = Authenticator.objects.filter(user_id=user.pk)
+        if types is not None:
+            qs = qs.filter(type__in=types)
+        return qs.exists()
+
+    def generate_authenticator_name(
+        self, user: AbstractBaseUser, type: Authenticator.Type
+    ) -> str:
+        """
+        Generate a human friendly name for the key. Used to prefill the "Add
+        key" form.
+        """
+        n = Authenticator.objects.filter(user_id=user.pk, type=type).count()
+        if n == 0:
+            return gettext("Master key")
+        elif n == 1:
+            return gettext("Backup key")
+        return gettext("Key nr. {number}").format(number=n + 1)
+
+    def get_public_key_credential_rp_entity(self) -> dict[str, str]:
+        name = self._get_site_name()
+        return {
+            "id": context.request.get_host().partition(":")[0],
+            "name": name,
+        }
+
+    def get_public_key_credential_user_entity(self, user: AbstractBaseUser) -> dict:
+        return {
+            "id": user_pk_to_url_str(user).encode("utf8"),
+            "display_name": user_display(user),
+            "name": self._get_user_identifier(user),
+        }
+
+
+=== SOURCE: allauth.socialaccount.providers.openid_connect.provider ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/providers/openid_connect/provider.py
+from __future__ import annotations
+
+import requests
+from typing import TYPE_CHECKING
+
+from django.http import HttpRequest
+from django.urls import reverse
+from django.utils.http import urlencode
+
+from allauth.account.models import EmailAddress
+from allauth.core.internal.datakit import parse_bool_safely
+from allauth.socialaccount.adapter import get_adapter
+from allauth.socialaccount.internal import jwtkit
+from allauth.socialaccount.providers.base import ProviderAccount
+from allauth.socialaccount.providers.oauth2.client import OAuth2Error
+from allauth.socialaccount.providers.oauth2.provider import OAuth2Provider
+from allauth.socialaccount.providers.openid_connect import _sessions
+from allauth.socialaccount.providers.openid_connect.views import (
+    OpenIDConnectOAuth2Adapter,
+)
+
+
+if TYPE_CHECKING:
+    from allauth.socialaccount.models import SocialLogin
+
+
+def _pick_data(data: dict) -> dict:
+    # Prefer userinfo, it likely has more info compared to the ID token.
+    if userinfo := data.get("userinfo"):
+        return userinfo
+    elif id_token := data.get("id_token"):
+        return id_token
+    # For backwards compatibility with <65.11
+    return data
+
+
+class OpenIDConnectProviderAccount(ProviderAccount):
+    def get_user_data(self) -> dict | None:
+        return _pick_data(self.account.extra_data)
+
+
+class OpenIDConnectProvider(OAuth2Provider):
+    id = "openid_connect"
+    name = "OpenID Connect"
+    account_class = OpenIDConnectProviderAccount
+    oauth2_adapter_class = OpenIDConnectOAuth2Adapter
+    supports_token_authentication = True
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.name = self.app.name
+
+    @property
+    def server_url(self):
+        url = self.app.settings["server_url"]
+        return self.wk_server_url(url)
+
+    def wk_server_url(self, url):
+        well_known_uri = "/.well-known/openid-configuration"
+        if "/.well-known/" not in url:
+            url += well_known_uri
+        return url
+
+    def get_login_url(self, request: HttpRequest, **kwargs):
+        url = reverse(
+            f"{self.app.provider}_login", kwargs={"provider_id": self.app.provider_id}
+        )
+        if kwargs:
+            url = f"{url}?{urlencode(kwargs)}"
+        return url
+
+    def get_callback_url(self):
+        return reverse(
+            f"{self.app.provider}_callback",
+            kwargs={"provider_id": self.app.provider_id},
+        )
+
+    @property
+    def token_auth_method(self):
+        return self.app.settings.get("token_auth_method")
+
+    def get_default_scope(self):
+        return ["openid", "profile", "email"]
+
+    def extract_uid(self, data):
+        data = _pick_data(data)
+        return str(data[self.app.settings.get("uid_field", "sub")])
+
+    def extract_common_fields(self, data):
+        data = _pick_data(data)
+        return dict(
+            email=data.get("email"),
+            username=data.get("preferred_username"),
+            name=data.get("name"),
+            user_id=data.get("user_id"),
+            picture=data.get("picture"),
+            last_name=data.get("family_name"),
+            first_name=data.get("given_name"),
+        )
+
+    def extract_email_addresses(self, data):
+        data = _pick_data(data)
+        addresses = []
+        email = data.get("email")
+        if email:
+            addresses.append(
+                EmailAddress(
+                    email=email,
+                    verified=parse_bool_safely(data.get("email_verified")),
+                    primary=True,
+                )
+            )
+        return addresses
+
+    def get_oauth2_adapter(self, request: HttpRequest):
+        return self.oauth2_adapter_class(request, self.app.provider_id)
+
+    def _on_login_processed(
+        self, request: HttpRequest, sociallogin: SocialLogin
+    ) -> None:
+        data = sociallogin.account.extra_data
+        id_token = sociallogin.state.get("id_token")
+        decoded_id_token = data.get("id_token")
+        if isinstance(decoded_id_token, dict) and isinstance(id_token, str):
+            _sessions.track_session(
+                request,
+                provider_id=self.app.provider_id,
+                id_token=id_token,
+                decoded_id_token=decoded_id_token,
+            )
+
+    def verify_token(self, request: HttpRequest, token):
+        id_token = token.get("id_token")
+        if not id_token:
+            raise get_adapter().validation_error("invalid_token")
+        try:
+            oauth2_adapter = self.get_oauth2_adapter(request)
+            openid_config = oauth2_adapter.openid_config
+            identity_data = jwtkit.verify_and_decode(
+                credential=id_token,
+                keys_url=openid_config["jwks_uri"],
+                issuer=openid_config["issuer"],
+                audience=[self.app.client_id],
+                lookup_kid=jwtkit.lookup_kid_jwk,
+            )
+        except (OAuth2Error, requests.RequestException) as e:
+            raise get_adapter().validation_error("invalid_token") from e
+        login = self.sociallogin_from_response(request, {"id_token": identity_data})
+        login.state["id_token"] = id_token
+        return login
+
+
+provider_classes = [OpenIDConnectProvider]
+
+
+=== SOURCE: allauth.socialaccount.providers.openid_connect.views ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/providers/openid_connect/views.py
+from __future__ import annotations
+
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from django.http import Http404, HttpRequest, JsonResponse
+from django.http.response import HttpResponse, HttpResponseRedirect
+from django.urls import reverse
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
+from django.views.generic import View
+from django.views.generic.edit import FormView
+
+from allauth import app_settings as allauth_settings
+from allauth.account.adapter import get_adapter as get_account_adapter
+from allauth.account.internal.decorators import login_not_required
+from allauth.account.internal.flows.logout import logout as logout_locally
+from allauth.account.utils import get_next_redirect_url
+from allauth.core.internal.httpkit import add_query_params
+from allauth.socialaccount.adapter import get_adapter
+from allauth.socialaccount.internal import jwtkit, statekit
+from allauth.socialaccount.models import SocialApp, SocialToken
+from allauth.socialaccount.providers.oauth2.views import (
+    OAuth2Adapter,
+    OAuth2CallbackView,
+    OAuth2LoginView,
+)
+from allauth.socialaccount.providers.openid_connect import _sessions
+from allauth.socialaccount.providers.openid_connect.forms import BackchannelLogoutForm
+from allauth.utils import build_absolute_uri
+
+
+if TYPE_CHECKING:
+    from allauth.socialaccount.providers.openid_connect.provider import (
+        OpenIDConnectProvider,
+    )
+
+
+class OpenIDConnectOAuth2Adapter(OAuth2Adapter):
+    def __init__(self, request: HttpRequest, provider_id) -> None:
+        self.provider_id = provider_id
+        super().__init__(request)
+
+    @property
+    def openid_config(self):
+        if not hasattr(self, "_openid_config"):
+            provider = self.get_provider()
+            server_url = provider.server_url
+            with get_adapter().get_requests_session() as sess:
+                resp = sess.get(server_url)
+                resp.raise_for_status()
+                config = resp.json()
+            overrides = provider.app.settings.get("openid_configuration_overrides", {})
+            config.update(overrides)
+            self._openid_config = config
+        return self._openid_config
+
+    @property
+    def basic_auth(self):
+        token_auth_method = self.get_provider().app.settings.get("token_auth_method")
+        if token_auth_method:
+            return token_auth_method == "client_secret_basic"  # nosec
+        methods = self.openid_config.get("token_endpoint_auth_methods_supported", [])
+        # Basic auth is problematic, especially when client ID contains a colon.
+        return "client_secret_post" not in methods and "client_secret_basic" in methods
+
+    @property
+    def access_token_url(self):
+        return self.openid_config["token_endpoint"]
+
+    @property
+    def authorize_url(self):
+        return self.openid_config["authorization_endpoint"]
+
+    @property
+    def profile_url(self):
+        return self.openid_config["userinfo_endpoint"]
+
+    def complete_login(self, request: HttpRequest, app, token: SocialToken, **kwargs):
+        id_token_str = kwargs["response"].get("id_token")
+        fetch_userinfo = app.settings.get("fetch_userinfo", True)
+        data = {}
+        if fetch_userinfo or (not id_token_str):
+            data["userinfo"] = self._fetch_user_info(token.token)
+        if id_token_str:
+            data["id_token"] = self._decode_id_token(app, id_token_str)
+        login = self.get_provider().sociallogin_from_response(request, data)
+        if id_token_str:
+            login.state["id_token"] = id_token_str
+        return login
+
+    def _fetch_user_info(self, access_token: str) -> dict:
+        headers = {"Authorization": f"Bearer {access_token}"}
+        with get_adapter().get_requests_session() as sess:
+            response = sess.get(self.profile_url, headers=headers)
+            response.raise_for_status()
+        return response.json()
+
+    def _decode_id_token(self, app: SocialApp, id_token: str) -> dict:
+        """
+        If the token was received by direct communication protected by
+        TLS between this library and Google, we are allowed to skip checking the
+        token signature according to the OpenID Connect Core 1.0 specification.
+
+        https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation
+        """
+        verify_signature = not self.did_fetch_access_token
+        return jwtkit.verify_and_decode(
+            credential=id_token,
+            keys_url=self.openid_config["jwks_uri"],
+            issuer=self.openid_config["issuer"],
+            audience=app.client_id,
+            lookup_kid=jwtkit.lookup_kid_jwk,
+            verify_signature=verify_signature,
+        )
+
+    def get_callback_url(self, request: HttpRequest, app):
+        callback_url = reverse(
+            "openid_connect_callback", kwargs={"provider_id": self.provider_id}
+        )
+        protocol = self.redirect_uri_protocol
+        return build_absolute_uri(request, callback_url, protocol)
+
+
+def _get_provider_adapter_or_404(
+    request: HttpRequest, provider_id: str
+) -> tuple[OpenIDConnectProvider, OpenIDConnectOAuth2Adapter]:
+    try:
+        adapter = OpenIDConnectOAuth2Adapter(request, provider_id)
+        provider = adapter.get_provider()
+    except SocialApp.DoesNotExist:
+        raise Http404
+    return provider, adapter
+
+
+@login_not_required
+def login(request: HttpRequest, provider_id):
+    _, adapter = _get_provider_adapter_or_404(request, provider_id)
+    view = OAuth2LoginView.adapter_view(adapter)
+    return view(request)
+
+
+@login_not_required
+def callback(request: HttpRequest, provider_id):
+    _, adapter = _get_provider_adapter_or_404(request, provider_id)
+    view = OAuth2CallbackView.adapter_view(adapter)
+    return view(request)
+
+
+@method_decorator(login_not_required, name="dispatch")
+class LogoutView(View):
+    http_method_names = ["post"]
+
+    def post(self, request: HttpRequest, provider_id: str) -> HttpResponse:
+        provider, adapter = _get_provider_adapter_or_404(request, provider_id)
+        end_session_endpoint = adapter.openid_config.get("end_session_endpoint")
+        next_url = get_next_redirect_url(request)
+        if not next_url:
+            next_url = get_account_adapter(request).get_logout_redirect_url(request)
+        session_data = _sessions.get_session_data(
+            request, provider_id=provider.app.provider_id
+        )
+        id_token = session_data.get("id_token") if session_data else None
+
+        logout_locally(request, show_message=not end_session_endpoint)
+        if not end_session_endpoint:
+            return HttpResponseRedirect(next_url)
+
+        callback_url = build_absolute_uri(
+            request,
+            reverse(
+                "openid_connect_logout_callback",
+                kwargs={"provider_id": provider.app.provider_id},
+            ),
+        )
+        state = statekit.stash_state(
+            request,
+            provider_id=provider.app.provider_id,
+            state={"next": next_url},
+        )
+        params = {
+            "client_id": provider.app.client_id,
+            "post_logout_redirect_uri": callback_url,
+            "state": state,
+        }
+        if isinstance(id_token, str):
+            params["id_token_hint"] = id_token
+        return HttpResponseRedirect(add_query_params(end_session_endpoint, params))
+
+
+logout = LogoutView.as_view()
+
+
+@method_decorator(login_not_required, name="dispatch")
+class LogoutCallbackView(View):
+    def get(self, request: HttpRequest, provider_id: str) -> HttpResponse:
+        if not (
+            state := statekit.unstash_state(
+                request,
+                provider_id=provider_id,
+                state_id=request.GET.get("state", ""),
+            )
+        ) or not (redirect_url := state.get("next")):
+            redirect_url = get_account_adapter(request).get_logout_redirect_url(request)
+        return HttpResponseRedirect(redirect_url)
+
+
+logout_callback = LogoutCallbackView.as_view()
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+@method_decorator(login_not_required, name="dispatch")
+# The RP's response SHOULD include the Cache-Control HTTP response header field
+# with a no-store value, keeping the response from being cached to prevent
+# cached responses from interfering with future logout requests.
+@method_decorator(never_cache, name="dispatch")
+class BackchannelLogoutView(FormView):
+    form_class = BackchannelLogoutForm
+    http_method_names = ["post"]
+
+    def dispatch(self, request: HttpRequest, provider_id: str):
+        if not allauth_settings.USERSESSIONS_ENABLED:
+            return self._failure_response(
+                "Improperly configured: `allauth.usersessions` must be enabled."
+            )
+        self.provider, self.adapter = _get_provider_adapter_or_404(request, provider_id)
+        if self.provider.app.settings.get("uid_field", "sub") != "sub":
+            return self._failure_response(
+                "Improperly configured: `uid_field` must equal `sub`."
+            )
+        return super().dispatch(request, provider_id)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs.update(adapter=self.adapter, provider=self.provider)
+        return kwargs
+
+    def form_valid(self, form):
+        _sessions.end_sessions(
+            self.request,
+            provider_id=self.kwargs["provider_id"],
+            logout_data=form.logout_data,
+        )
+        return HttpResponse()
+
+    def form_invalid(self, form):
+        description = next(iter(form.errors.values()))[0]
+        return self._failure_response(description)
+
+    def _failure_response(self, description: str) -> JsonResponse:
+        """
+        If the logout request was invalid or the logout failed, the RP MUST
+        respond with HTTP 400 Bad Request. The response MAY include an HTTP body
+        consisting of a JSON object with error and error_description parameters
+        conveying the nature of the error that occurred, which can assist with
+        debugging.
+        """
+        return JsonResponse(
+            {
+                "error": "invalid_request",
+                "error_description": description,
+            },
+            status=HTTPStatus.BAD_REQUEST,
+        )
+
+
+backchannel_logout = BackchannelLogoutView.as_view()
+
+
+=== SOURCE: allauth.socialaccount.internal.flows.login ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/internal/flows/login.py
+from __future__ import annotations
+
+from django.http import HttpRequest, HttpResponseRedirect
+from django.shortcuts import render
+
+from allauth.account import app_settings as account_settings
+from allauth.account.adapter import get_adapter as get_account_adapter
+from allauth.account.utils import perform_login
+from allauth.core.exceptions import ImmediateHttpResponse, SignupClosedException
+from allauth.socialaccount import app_settings, signals
+from allauth.socialaccount.adapter import get_adapter
+from allauth.socialaccount.internal import statekit
+from allauth.socialaccount.internal.flows.connect import connect, do_connect
+from allauth.socialaccount.internal.flows.signup import (
+    clear_pending_signup,
+    process_signup,
+)
+from allauth.socialaccount.models import SocialLogin
+from allauth.socialaccount.providers.base import AuthProcess
+
+
+def _login(request: HttpRequest, sociallogin: SocialLogin):
+    sociallogin._accept_login(request)
+    record_authentication(request, sociallogin)
+    assert sociallogin.user  # nosec
+    return perform_login(
+        request,
+        sociallogin.user,
+        email_verification=app_settings.EMAIL_VERIFICATION,
+        redirect_url=sociallogin.get_redirect_url(request),
+        signal_kwargs={"sociallogin": sociallogin},
+    )
+
+
+def pre_social_login(request: HttpRequest, sociallogin: SocialLogin) -> None:
+    clear_pending_signup(request)
+    assert not sociallogin.is_existing  # nosec
+    sociallogin.lookup()
+    get_adapter().pre_social_login(request, sociallogin)
+    signals.pre_social_login.send(
+        sender=SocialLogin, request=request, sociallogin=sociallogin
+    )
+
+
+def complete_login(request: HttpRequest, sociallogin: SocialLogin, raises=False):
+    try:
+        pre_social_login(request, sociallogin)
+        process = sociallogin.state.get("process")
+        if process == AuthProcess.REDIRECT:
+            response = _redirect(request, sociallogin)
+        elif process == AuthProcess.CONNECT:
+            if raises:
+                do_connect(request, sociallogin)
+                response = None
+            else:
+                response = connect(request, sociallogin)
+        else:
+            response = _authenticate(request, sociallogin)
+        sociallogin.provider._on_login_processed(request, sociallogin)
+        return response
+    except SignupClosedException:
+        if raises:
+            raise
+        return render(
+            request,
+            f"account/signup_closed.{account_settings.TEMPLATE_EXTENSION}",
+        )
+    except ImmediateHttpResponse as e:
+        if raises:
+            raise
+        return e.response
+
+
+def _redirect(request: HttpRequest, sociallogin: SocialLogin):
+    next_url = sociallogin.get_redirect_url(request) or "/"
+    return HttpResponseRedirect(next_url)
+
+
+def _authenticate(request: HttpRequest, sociallogin: SocialLogin):
+    if request.user.is_authenticated:
+        pending_states = None
+        if request.user == sociallogin.user:
+            pending_states = statekit.get_states(request).copy()
+        get_account_adapter(request).logout(request)
+        if pending_states:
+            request.session[statekit.STATES_SESSION_KEY] = pending_states
+    if sociallogin.is_existing:
+        # Login existing user
+        ret = _login(request, sociallogin)
+    else:
+        # New social user
+        ret = process_signup(request, sociallogin)
+    return ret
+
+
+def record_authentication(request: HttpRequest, sociallogin: SocialLogin) -> None:
+    from allauth.account.internal.flows.login import record_authentication
+
+    record_authentication(
+        request,
+        sociallogin.user,
+        "socialaccount",
+        **{
+            "provider": sociallogin.account.provider,
+            "uid": sociallogin.account.uid,
+        },
+    )
+
+
+=== SOURCE: allauth.socialaccount.app_settings ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/socialaccount/app_settings.py
+from __future__ import annotations
+
+from typing import TypeVar
+
+
+_T = TypeVar("_T")
+
+
+class AppSettings:
+    def __init__(self, prefix: str) -> None:
+        self.prefix = prefix
+
+    def _setting(self, name: str, dflt: _T) -> _T:
+        from allauth.utils import get_setting
+
+        return get_setting(self.prefix + name, dflt)
+
+    @property
+    def QUERY_EMAIL(self) -> bool:
+        """
+        Request email address from 3rd party account provider?
+        E.g. using OpenID AX
+        """
+        return self._setting("QUERY_EMAIL", self.EMAIL_REQUIRED)
+
+    @property
+    def AUTO_SIGNUP(self) -> bool:
+        """
+        Attempt to bypass the signup form by using fields (e.g. username,
+        email) retrieved from the social account provider. If a conflict
+        arises due to a duplicate email signup form will still kick in.
+        """
+        return self._setting("AUTO_SIGNUP", True)
+
+    @property
+    def PROVIDERS(self) -> dict:
+        """
+        Provider specific settings
+        """
+        ret: dict = self._setting("PROVIDERS", {})
+        oidc = ret.get("openid_connect")
+        if oidc:
+            ret["openid_connect"] = self._migrate_oidc(oidc)
+        return ret
+
+    def _migrate_oidc(self, oidc: dict) -> dict:
+        servers = oidc.get("SERVERS")
+        if servers is None:
+            return oidc
+        ret = {}
+        apps = []
+        for server in servers:
+            app = dict(**server["APP"])
+            app_settings = {}
+            if "token_auth_method" in server:
+                app_settings["token_auth_method"] = server["token_auth_method"]
+            app_settings["server_url"] = server["server_url"]
+            app.update(
+                {
+                    "name": server.get("name", ""),
+                    "provider_id": server["id"],
+                    "settings": app_settings,
+                }
+            )
+            assert app["provider_id"]  # nosec
+            apps.append(app)
+        ret["APPS"] = apps
+        return ret
+
+    @property
+    def EMAIL_REQUIRED(self) -> bool:
+        """
+        The user is required to hand over an email address when signing up
+        """
+        from allauth.account import app_settings as account_settings
+
+        fields = account_settings.SIGNUP_FIELDS
+        email_required = "email" in fields and fields["email"].get("required")
+        return self._setting("EMAIL_REQUIRED", email_required)
+
+    @property
+    def EMAIL_VERIFICATION(self):
+        """
+        See email verification method.  When `None`, the default
+        `allauth.account` logic kicks in.
+        """
+        from allauth import app_settings as allauth_settings
+        from allauth.account import app_settings as account_settings
+
+        dflt = (
+            account_settings.EmailVerificationMethod.NONE
+            if allauth_settings.SOCIALACCOUNT_ONLY
+            else None
+        )
+        return self._setting("EMAIL_VERIFICATION", dflt)
+
+    @property
+    def EMAIL_AUTHENTICATION(self) -> bool:
+        """Consider a scenario where a social login occurs, and the social
+        account comes with a verified email address (verified by the account
+        provider), but that email address is already taken by a local user
+        account. Additionally, assume that the local user account does not have
+        any social account connected. Now, if the provider can be fully trusted,
+        you can argue that we should treat this scenario as a login to the
+        existing local user account even if the local account does not already
+        have the social account connected, because -- according to the provider
+        -- the user logging in has ownership of the email address.  This is how
+        this scenario is handled when `EMAIL_AUTHENTICATION` is set to
+        `True`. As this implies that an untrustworthy provider can login to any
+        local account by fabricating social account data, this setting defaults
+        to `False`. Only set it to `True` if you are using providers that can be
+        fully trusted.
+        """
+        return self._setting("EMAIL_AUTHENTICATION", False)
+
+    @property
+    def EMAIL_AUTHENTICATION_AUTO_CONNECT(self) -> bool:
+        """In case email authentication is applied, this setting controls
+        whether or not the social account is automatically connected to the
+        local account. In case of ``False`` (the default) the local account
+        remains unchanged during the login. In case of ``True``, the social
+        account for which the email matched, is automatically added to the list
+        of social accounts connected to the local account. As a result, even if
+        the user were to change the email address afterwards, social login
+        would still be possible when using ``True``, but not in case of
+        ``False``.
+        """
+        return self._setting("EMAIL_AUTHENTICATION_AUTO_CONNECT", False)
+
+    @property
+    def ADAPTER(self) -> str:
+        return self._setting(
+            "ADAPTER",
+            "allauth.socialaccount.adapter.DefaultSocialAccountAdapter",
+        )
+
+    @property
+    def FORMS(self) -> dict:
+        return self._setting("FORMS", {})
+
+    @property
+    def LOGIN_ON_GET(self) -> bool:
+        return self._setting("LOGIN_ON_GET", False)
+
+    @property
+    def REAUTHENTICATION_REQUIRED(self) -> bool:
+        from allauth.account import app_settings as account_settings
+
+        return self._setting(
+            "REAUTHENTICATION_REQUIRED", account_settings.REAUTHENTICATION_REQUIRED
+        )
+
+    @property
+    def STORE_TOKENS(self) -> bool:
+        return self._setting("STORE_TOKENS", False)
+
+    @property
+    def UID_MAX_LENGTH(self) -> int:
+        return 191
+
+    @property
+    def SOCIALACCOUNT_STR(self):
+        return self._setting("SOCIALACCOUNT_STR", None)
+
+    @property
+    def REQUESTS_TIMEOUT(self) -> int:
+        return self._setting("REQUESTS_TIMEOUT", 5)
+
+    @property
+    def OPENID_CONNECT_URL_PREFIX(self) -> str:
+        return self._setting("OPENID_CONNECT_URL_PREFIX", "oidc")
+
+
+_app_settings = AppSettings("SOCIALACCOUNT_")
+
+
+def __getattr__(name):
+    # See https://peps.python.org/pep-0562/
+    return getattr(_app_settings, name)
+
+
+=== SOURCE: allauth.mfa.app_settings ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/mfa/app_settings.py
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import TypeVar
+
+
+_T = TypeVar("_T")
+
+
+class AppSettings:
+    def __init__(self, prefix: str) -> None:
+        self.prefix = prefix
+
+    def _setting(self, name: str, dflt: _T) -> _T:
+        from allauth.utils import get_setting
+
+        return get_setting(f"{self.prefix}{name}", dflt)
+
+    @property
+    def ADAPTER(self) -> str:
+        return self._setting("ADAPTER", "allauth.mfa.adapter.DefaultMFAAdapter")
+
+    @property
+    def ALLOW_UNVERIFIED_EMAIL(self) -> bool:
+        return self._setting("ALLOW_UNVERIFIED_EMAIL", False)
+
+    @property
+    def FORMS(self) -> dict:
+        return self._setting("FORMS", {})
+
+    @property
+    def RATE_LIMITS(self) -> dict:
+        rls: dict = self._setting("RATE_LIMITS", {})
+        if rls is False:
+            return {}
+        ret = {
+            # Passwordless WebAuthn logins. Unlike password-based logins, there
+            # is no secret that can be guessed on a per-account basis.
+            "webauthn_login": "10/m/ip",
+        }
+        ret.update(rls)
+        return ret
+
+    @property
+    def REAUTHENTICATION_REQUIRED(self) -> bool:
+        return self._setting("REAUTHENTICATION_REQUIRED", True)
+
+    @property
+    def RECOVERY_CODE_COUNT(self) -> int:
+        """
+        The number of recovery codes.
+        """
+        return self._setting("RECOVERY_CODE_COUNT", 10)
+
+    @property
+    def RECOVERY_CODE_DIGITS(self) -> int:
+        """
+        The number of digits of each recovery code.
+        """
+        return self._setting("RECOVERY_CODE_DIGITS", 8)
+
+    @property
+    def RECOVERY_CODES_SHOW_ONCE(self) -> bool:
+        return self._setting("RECOVERY_CODES_SHOW_ONCE", False)
+
+    @property
+    def TOTP_PERIOD(self) -> int:
+        """
+        The period that a TOTP code will be valid for, in seconds.
+        """
+        return self._setting("TOTP_PERIOD", 30)
+
+    @property
+    def TOTP_DIGITS(self) -> int:
+        """
+        The number of digits for TOTP codes
+        """
+        return self._setting("TOTP_DIGITS", 6)
+
+    @property
+    def TOTP_ISSUER(self) -> str:
+        """
+        The issuer.
+        """
+        return self._setting("TOTP_ISSUER", "")
+
+    @property
+    def TOTP_INSECURE_BYPASS_CODE(self):
+        """
+        Don't use this on production. Useful for development & E2E tests only.
+        """
+        from django.conf import settings
+        from django.core.exceptions import ImproperlyConfigured
+
+        code = self._setting("TOTP_INSECURE_BYPASS_CODE", None)
+        if (not settings.DEBUG) and code:
+            raise ImproperlyConfigured(
+                "MFA_TOTP_INSECURE_BYPASS_CODE is for testing purposes only"
+            )
+        return code
+
+    @property
+    def TOTP_TOLERANCE(self) -> int:
+        """
+        The number of time steps in the past or future to allow. Lower values are more secure, but more likely to fail due to clock drift.
+        """
+        return self._setting("TOTP_TOLERANCE", 0)
+
+    @property
+    def SUPPORTED_TYPES(self) -> list[str]:
+        dflt = ["recovery_codes", "totp"]
+        return self._setting("SUPPORTED_TYPES", dflt)
+
+    @property
+    def WEBAUTHN_ALLOW_INSECURE_ORIGIN(self) -> bool:
+        return self._setting("WEBAUTHN_ALLOW_INSECURE_ORIGIN", False)
+
+    @property
+    def WEBAUTHN_USER_VERIFICATION(self) -> str:
+        from django.core.exceptions import ImproperlyConfigured
+
+        value = self._setting("WEBAUTHN_USER_VERIFICATION", "preferred")
+        if value not in ("discouraged", "preferred", "required"):
+            raise ImproperlyConfigured(
+                "MFA_WEBAUTHN_USER_VERIFICATION must be one of: "
+                "'discouraged', 'preferred', 'required'"
+            )
+        return value
+
+    @property
+    def PASSKEY_LOGIN_ENABLED(self) -> bool:
+        return "webauthn" in self.SUPPORTED_TYPES and self._setting(
+            "PASSKEY_LOGIN_ENABLED", False
+        )
+
+    @property
+    def PASSKEY_SIGNUP_ENABLED(self) -> bool:
+        return "webauthn" in self.SUPPORTED_TYPES and self._setting(
+            "PASSKEY_SIGNUP_ENABLED", False
+        )
+
+    @property
+    def TRUST_ENABLED(self) -> bool:
+        return self._setting("TRUST_ENABLED", False)
+
+    @property
+    def _TRUST_STAGE_ENABLED(self) -> bool:
+        from allauth.account import app_settings as account_settings
+
+        return self.TRUST_ENABLED or account_settings.LOGIN_BY_CODE_TRUST_ENABLED
+
+    @property
+    def TRUST_COOKIE_AGE(self) -> timedelta:
+        age = self._setting("TRUST_COOKIE_AGE", timedelta(days=14))
+        if not isinstance(age, timedelta):
+            age = timedelta(seconds=age)
+        return age
+
+    @property
+    def TRUST_COOKIE_NAME(self) -> str:
+        return self._setting("TRUST_COOKIE_NAME", "mfa_trusted")
+
+    @property
+    def TRUST_COOKIE_DOMAIN(self) -> str | None:
+        from django.conf import settings
+
+        return self._setting("TRUST_COOKIE_DOMAIN", settings.SESSION_COOKIE_DOMAIN)
+
+    @property
+    def TRUST_COOKIE_HTTPONLY(self) -> bool:
+        from django.conf import settings
+
+        return self._setting("TRUST_COOKIE_HTTPONLY", settings.SESSION_COOKIE_HTTPONLY)
+
+    @property
+    def TRUST_COOKIE_PATH(self) -> str:
+        from django.conf import settings
+
+        return self._setting("TRUST_COOKIE_PATH", settings.SESSION_COOKIE_PATH)
+
+    @property
+    def TRUST_COOKIE_SAMESITE(self) -> str | bool:
+        from django.conf import settings
+
+        return self._setting("TRUST_COOKIE_SAMESITE", settings.SESSION_COOKIE_SAMESITE)
+
+    @property
+    def TRUST_COOKIE_SECURE(self) -> bool:
+        from django.conf import settings
+
+        return self._setting("TRUST_COOKIE_SECURE", settings.SESSION_COOKIE_SECURE)
+
+
+_app_settings = AppSettings("MFA_")
+
+
+def __getattr__(name):
+    # See https://peps.python.org/pep-0562/
+    return getattr(_app_settings, name)
+
+
+=== INFO: allauth.socialaccount.app_settings resolved defaults ===
+ERROR inspecting allauth.socialaccount.app_settings resolved defaults: AttributeError: 'AppSettings' object has no attribute 'ONLY'
+
+=== INFO: allauth.mfa.app_settings resolved defaults ===
+SUPPORTED_TYPES=['totp', 'recovery_codes', 'webauthn']
+TOTP_PERIOD=30
+TOTP_TOLERANCE=0
+TOTP_DIGITS=6
+RECOVERY_CODE_COUNT=10
+
+=== SOURCE: allauth.account.internal.flows.reauthentication ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/internal/flows/reauthentication.py
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from django.contrib.auth import REDIRECT_FIELD_NAME
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.core.exceptions import PermissionDenied
+from django.http import HttpRequest, HttpResponseRedirect
+from django.urls import reverse
+from django.utils.http import urlencode
+
+from allauth import app_settings as allauth_settings
+from allauth.account import app_settings
+from allauth.account.adapter import get_adapter
+from allauth.account.internal import phonekit
+from allauth.account.internal.flows.login import (
+    get_authentication_records,
+    record_authentication,
+)
+from allauth.account.models import EmailAddress
+from allauth.core.exceptions import ReauthenticationRequired
+from allauth.core.internal.httpkit import (
+    authenticated_user,
+    deserialize_request,
+    serialize_request,
+)
+from allauth.core.internal.urlkit import script_aware_resolve
+from allauth.utils import import_callable
+
+
+STATE_SESSION_KEY = "account_reauthentication_state"
+
+
+def raise_if_reauthentication_method_not_enabled(method: str) -> None:
+    if method not in app_settings.REAUTHENTICATION_METHODS:
+        raise PermissionDenied
+
+
+def get_reauthentication_code_recipients(
+    user: AbstractBaseUser,
+) -> list[dict[str, str]]:
+    recipients = [
+        {"email": email}
+        for email in EmailAddress.objects.filter(user_id=user.pk, verified=True)
+        .values_list("email", flat=True)
+        .order_by("email")
+    ]
+    phone = phonekit.get_verified_phone(user)
+    if phone is not None:
+        recipients.append({"phone": phone})
+    return recipients
+
+
+def reauthenticate_by_password(request: HttpRequest) -> None:
+    raise_if_reauthentication_method_not_enabled("password")
+    record_authentication(
+        request, authenticated_user(request), method="password", reauthenticated=True
+    )
+
+
+def stash_and_reauthenticate(
+    request: HttpRequest, state: dict, callback: str
+) -> HttpResponseRedirect:
+    methods = get_adapter().get_reauthentication_methods(request.user)
+    if not methods:
+        raise PermissionDenied("Reauthentication not available")
+    request.session[STATE_SESSION_KEY] = {
+        "state": state,
+        "callback": callback,
+    }
+    return HttpResponseRedirect(methods[0]["url"])
+
+
+def suspend_request(request: HttpRequest, redirect_to: str) -> HttpResponseRedirect:
+    path = request.get_full_path()
+    if request.method == "POST":
+        request.session[STATE_SESSION_KEY] = {"request": serialize_request(request)}
+    return HttpResponseRedirect(
+        f"{redirect_to}?{urlencode({REDIRECT_FIELD_NAME: path})}"
+    )
+
+
+def resume_request(request: HttpRequest) -> HttpResponseRedirect | None:
+    from allauth.account.utils import get_next_redirect_url
+
+    state = request.session.pop(STATE_SESSION_KEY, None)
+    if state and "callback" in state:
+        callback = import_callable(state["callback"])
+        return callback(request, state["state"])
+
+    url = get_next_redirect_url(request, REDIRECT_FIELD_NAME)
+    if not url:
+        return None
+    if state and "request" in state:
+        suspended_request = deserialize_request(state["request"], request)
+        if suspended_request.path == url:
+            resolved = script_aware_resolve(suspended_request.path)
+            return resolved.func(suspended_request, *resolved.args, **resolved.kwargs)
+    return HttpResponseRedirect(url)
+
+
+def is_reauthentication_required(request: HttpRequest, *, app: str) -> bool:
+    if not request.user.is_authenticated:
+        return True
+    if not get_adapter().is_reauthentication_required(app=app):
+        return False
+    return not did_recently_reauthenticate(request)
+
+
+def raise_if_reauthentication_required(request: HttpRequest, *, app: str) -> None:
+    if is_reauthentication_required(
+        request,
+        app=app,
+    ):
+        raise ReauthenticationRequired()
+
+
+def did_recently_reauthenticate(request: HttpRequest) -> bool:
+    if request.user.is_anonymous:
+        return False
+    if not get_reauthentication_flows(request.user):
+        return False
+    methods = get_authentication_records(request, request.user)
+    methods = [
+        m
+        for m in methods
+        if m.get("reauthenticated")
+        and m.get("method") in app_settings.REAUTHENTICATION_METHODS
+    ]
+    if not methods:
+        return False
+    authenticated_at = methods[-1]["at"]
+    return time.time() - authenticated_at < app_settings.REAUTHENTICATION_TIMEOUT
+
+
+def get_reauthentication_flows(user: AbstractBaseUser) -> list[dict[str, Any]]:
+    enabled_methods = app_settings.REAUTHENTICATION_METHODS
+    ret: list[dict[str, Any]] = []
+    if not user.is_authenticated:
+        return ret
+    if user.has_usable_password() and "password" in enabled_methods:
+        entry: dict[str, Any] = {
+            "id": "reauthenticate",
+        }
+        ret.append(entry)
+    recipients = []
+    if not allauth_settings.SOCIALACCOUNT_ONLY and "code" in enabled_methods:
+        recipients = get_reauthentication_code_recipients(user)
+    if recipients:
+        entry = {
+            "id": "reauthenticate_by_code",
+            "recipients": recipients,
+        }
+        ret.append(entry)
+    if allauth_settings.MFA_ENABLED and "mfa" in enabled_methods:
+        from allauth.mfa.models import Authenticator
+        from allauth.mfa.utils import is_mfa_enabled
+
+        types = []
+        for typ in Authenticator.Type:
+            if is_mfa_enabled(user, types=[typ]):
+                types.append(typ)
+        if types:
+            ret.append({"id": "mfa_reauthenticate", "types": types})
+    return ret
+
+
+def is_reauthentication_method(request: HttpRequest, method: dict) -> bool:
+    """
+    Is this request on a path that is part of the reauthentication method?
+    """
+    urls = [method["url"]]
+    if method.get("id") == "reauthenticate_by_code":
+        urls.append(reverse("account_confirm_reauthentication_code"))
+    return any(url == request.path for url in urls)
+
+
+=== INFO: allauth.mfa.internal.flows modules ===
+['add', 'trust']
+
+=== SOURCE: allauth.account.internal.flows.signup.is_open_for_signup ===
+FILE: /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/allauth/account/internal/flows/signup.py
+from __future__ import annotations
+
+from importlib import import_module
+
+from django import forms
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.core import exceptions
+from django.http import HttpRequest, HttpResponse
+from django.urls import reverse
+
+from allauth.account import app_settings, signals
+from allauth.account.adapter import get_adapter
+from allauth.account.internal.flows.login import perform_login
+from allauth.account.models import Login
+from allauth.core import context
+from allauth.core.internal.httpkit import get_frontend_url
+from allauth.utils import build_absolute_uri
+
+
+class DummyCustomSignupForm(forms.Form):
+    def signup(self, request: HttpRequest, user: AbstractBaseUser) -> None:
+        """
+        Invoked at signup time to complete the signup of the user.
+        """
+        pass
+
+
+def base_signup_form_class():
+    """
+    Currently, we inherit from the custom form, if any. This is all
+    not very elegant, though it serves a purpose:
+
+    - There are two signup forms: one for local accounts, and one for
+      social accounts
+    - Both share a common base (BaseSignupForm)
+
+    - Given the above, how to put in a custom signup form? Which form
+      would your custom form derive from, the local or the social one?
+    """
+    if not app_settings.SIGNUP_FORM_CLASS:
+        return DummyCustomSignupForm
+    try:
+        fc_module, fc_classname = app_settings.SIGNUP_FORM_CLASS.rsplit(".", 1)
+    except ValueError:
+        raise exceptions.ImproperlyConfigured(
+            f"{app_settings.SIGNUP_FORM_CLASS} does not point to a form class"
+        )
+    try:
+        mod = import_module(fc_module)
+    except ImportError as e:
+        raise exceptions.ImproperlyConfigured(
+            f'Error importing form class {fc_module}: "{e}"'
+        )
+    try:
+        fc_class = getattr(mod, fc_classname)
+    except AttributeError:
+        raise exceptions.ImproperlyConfigured(
+            f'Module "{fc_module}" does not define a "{fc_classname}" class'
+        )
+    if not hasattr(fc_class, "signup"):
+        raise exceptions.ImproperlyConfigured(
+            "The custom signup form must offer"
+            " a `def signup(self, request, user)` method",
+        )
+    return fc_class
+
+
+def prevent_enumeration(
+    request: HttpRequest, email: str | None = None, phone: str | None = None
+) -> HttpResponse:
+    login = Login(user=None, email=email, phone=phone, signup=True)
+    return perform_login(context.request, login)
+
+
+def send_unknown_account_mail(request: HttpRequest, email: str) -> None:
+    if not app_settings.EMAIL_UNKNOWN_ACCOUNTS:
+        return None
+    signup_url = get_signup_url(request)
+    context = {
+        "request": request,
+        "signup_url": signup_url,
+    }
+    get_adapter().send_mail("account/email/unknown_account", email, context)
+
+
+def get_signup_url(request: HttpRequest) -> str:
+    url = get_frontend_url(request, "account_signup")
+    if not url:
+        url = build_absolute_uri(request, reverse("account_signup"))
+    return url
+
+
+def complete_signup(
+    request: HttpRequest,
+    *,
+    user,
+    email_verification=None,
+    redirect_url=None,
+    signal_kwargs=None,
+    by_passkey=False,
+) -> HttpResponse:
+    if signal_kwargs is None:
+        signal_kwargs = {}
+    signals.user_signed_up.send(
+        sender=user.__class__, request=request, user=user, **signal_kwargs
+    )
+    login = Login(
+        user=user,
+        email_verification=email_verification,
+        redirect_url=redirect_url,
+        signal_kwargs=signal_kwargs,
+        signup=True,
+    )
+    if by_passkey:
+        login.state["passkey_signup"] = True
+    return perform_login(request, login)
+
+
+=== SETTINGS VALIDATION CHECKS ===
+OK: build.py loaded cleanly with dirty ambient env and ALLOWED_HOSTS=[]
+OK: base.py rejected SQLite: OpenLIMS requires PostgreSQL ('django.db.backends.postgresql'); set DATABASE_URL to a postgres:// connection string.
+OK: base.py rejected pool='0': OPENLIMS_DB_POOL_MAX_SIZE must be >= 1.
+OK: base.py rejected pool='-1': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='abc': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='+10': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='1_0': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected upload='0': OPENLIMS_MAX_UPLOAD_BYTES must be >= 1.
+OK: base.py rejected upload='-5': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='bad': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='+1': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='1_0': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload > lab: OPENLIMS_MAX_UPLOAD_BYTES must not exceed OPENLIMS_MAX_LAB_STORAGE_BYTES.
+OK: base.py pool, media root fallback, upload defaults, ACCOUNT_USER_MODEL_USERNAME_FIELD=None
+OK: production.py rejected missing SECRET_KEY: SECRET_KEY environment variable is required in production.
+OK: production.py rejected short SECRET_KEY: SECRET_KEY must be at least 50 characters long in production.
+OK: production.py rejected django-insecure SECRET_KEY: SECRET_KEY must not use a 'django-insecure-' development key in production.
+OK: production.py rejected empty ALLOWED_HOSTS: OPENLIMS_ALLOWED_HOSTS (or ALLOWED_HOSTS) must define at least one host in production.
+OK: production.py rejected wildcard ALLOWED_HOSTS: Wildcard '*' is not permitted in ALLOWED_HOSTS when DEBUG=False.
+OK: production.py rejected missing OPENLIMS_ENCRYPTION_KEYS: OPENLIMS_ENCRYPTION_KEYS must define at least one valid Fernet key.
+OK: production.py rejected empty key entry: OPENLIMS_ENCRYPTION_KEYS must not contain empty comma-separated entries.
+OK: production.py rejected malformed Fernet key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected std b64 (+/) key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected junk-wrapped key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected extra padding key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected non-canonical pad bits: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected embedded space key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected invalid OPENLIMS_LOG_LEVEL: OPENLIMS_LOG_LEVEL must be one of CRITICAL, DEBUG, ERROR, INFO, WARNING.
+OK: production.py loaded cleanly with valid env and \Z exempts
+OK: openlims.settings.development stripped whitespace SECRET_KEY and applied DEBUG=True fallback
+OK: openlims.settings.test stripped whitespace SECRET_KEY and applied DEBUG=True fallback
