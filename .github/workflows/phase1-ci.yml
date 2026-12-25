@@ -2670,7 +2670,10 @@ jobs:
               reauth_sl = SocialLogin(user=User(email="reauth-sso@example.org"), account=reauth_incoming_sa)
               reauth_sl.provider = reauth_provider
               reauth_sl.state = {"process": "login"}
-              reauth_resp = allauth_complete_login(reauth_req, reauth_sl)
+              from allauth.core.context import request_context as allauth_request_context
+
+              with allauth_request_context(reauth_req):
+                  reauth_resp = allauth_complete_login(reauth_req, reauth_sl)
               assert reauth_resp.status_code == 302
               assert reauth_req.session.get("oidc_auth_time") == 1700000789, (
                   f"oidc_auth_time lost on complete_login re-auth: {reauth_req.session.get('oidc_auth_time')}"
