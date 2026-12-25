@@ -12,7 +12,7 @@ dj-database-url==3.2.0
 django-csp==4.0
 psycopg==3.3.11
 psycopg-binary==3.3.11
-psycopg-pool==NOT_INSTALLED
+psycopg-pool==3.3.4
 argon2-cffi==25.1.0
 whitenoise==6.12.0
 django-storages==1.14.6
@@ -36,7 +36,16 @@ factory-boy==3.3.3
 ruff==0.17.8
 
 === PSYCOPG_POOL IMPORT CHECK ===
-psycopg_pool import failed: ModuleNotFoundError: No module named 'psycopg_pool'
+psycopg_pool importable: 3.3.4
+
+=== TAILWIND v3.4.17 SHA256SUMS ===
+69b1378b8133192d7d2feb12a116fa12d035594f58db3eff215879e4ad8cf39b  ./tailwindcss-linux-arm64
+704e7d91afba6e1f630889afd0d7db36b4634e628512cc141d504a5beae28860  ./tailwindcss-linux-armv7
+7d24f7fa191d2193b78cd5f5a42a6093e14409521908529f42d80b11fde1f1d4  ./tailwindcss-linux-x64
+a1d0c7985759accca0bf12e51ac1dcbf0f6cf2fffb62e6e0f62d091c477a10a3  ./tailwindcss-macos-arm64
+6cbdad74be776c087ffa5e9a057512c54898f9fe8828d3362212dfe32fc933a3  ./tailwindcss-macos-x64
+76f516476784c00f1562160b5758e3d8f0e6c48957efb26b5b50fbdfd76aa382  ./tailwindcss-windows-arm64.exe
+67f1c5e3f5a03406a7bf5badf5ada09b79f3ae78ec43450c15f7e983068da346  ./tailwindcss-windows-x64.exe
 
 === INFO: CheckConstraint.__init__ ===
 (self, *, name, condition=None, check=None, violation_error_code=None, violation_error_message=None)
@@ -225,7 +234,7 @@ allauth.__version__=65.23.3
 django.contrib.sites installed=False
 acc.LOGIN_METHODS=frozenset({<LoginMethod.EMAIL: 'email'>})
 acc.SIGNUP_FIELDS={'email': {'required': True}}
-acc.USER_MODEL_USERNAME_FIELD=username
+acc.USER_MODEL_USERNAME_FIELD=None
 acc.EMAIL_VERIFICATION=EmailVerificationMethod.OPTIONAL
 sa.APPS=MISSING
 sa.PROVIDERS={}
@@ -493,12 +502,36 @@ class SocialAppManager(models.Manager):
             return self.filter(sites__id=site.id)  # type:ignore[union-attr]
         return self.all()
 
-build settings module OK
 
 === SETTINGS VALIDATION CHECKS ===
+OK: build.py loaded cleanly with dirty ambient env and ALLOWED_HOSTS=[]
 OK: base.py rejected SQLite: OpenLIMS requires PostgreSQL ('django.db.backends.postgresql'); set DATABASE_URL to a postgres:// connection string.
+OK: base.py rejected pool='0': OPENLIMS_DB_POOL_MAX_SIZE must be >= 1.
+OK: base.py rejected pool='-1': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='abc': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='+10': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected pool='1_0': OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.
+OK: base.py rejected upload='0': OPENLIMS_MAX_UPLOAD_BYTES must be >= 1.
+OK: base.py rejected upload='-5': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='bad': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='+1': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload='1_0': OPENLIMS_MAX_UPLOAD_BYTES must be a positive integer.
+OK: base.py rejected upload > lab: OPENLIMS_MAX_UPLOAD_BYTES must not exceed OPENLIMS_MAX_LAB_STORAGE_BYTES.
+OK: base.py pool, media root fallback, upload defaults, ACCOUNT_USER_MODEL_USERNAME_FIELD=None
 OK: production.py rejected missing SECRET_KEY: SECRET_KEY environment variable is required in production.
+OK: production.py rejected short SECRET_KEY: SECRET_KEY must be at least 50 characters long in production.
+OK: production.py rejected django-insecure SECRET_KEY: SECRET_KEY must not use a 'django-insecure-' development key in production.
+OK: production.py rejected empty ALLOWED_HOSTS: OPENLIMS_ALLOWED_HOSTS (or ALLOWED_HOSTS) must define at least one host in production.
+OK: production.py rejected wildcard ALLOWED_HOSTS: Wildcard '*' is not permitted in ALLOWED_HOSTS when DEBUG=False.
 OK: production.py rejected missing OPENLIMS_ENCRYPTION_KEYS: OPENLIMS_ENCRYPTION_KEYS must define at least one valid Fernet key.
 OK: production.py rejected empty key entry: OPENLIMS_ENCRYPTION_KEYS must not contain empty comma-separated entries.
-OK: production.py rejected invalid Fernet key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
-OK: production.py loaded cleanly with valid env
+OK: production.py rejected malformed Fernet key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected std b64 (+/) key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected junk-wrapped key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected extra padding key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected non-canonical pad bits: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected embedded space key: OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key.
+OK: production.py rejected invalid OPENLIMS_LOG_LEVEL: OPENLIMS_LOG_LEVEL must be one of CRITICAL, DEBUG, ERROR, INFO, WARNING.
+OK: production.py loaded cleanly with valid env and \Z exempts
+OK: openlims.settings.development stripped whitespace SECRET_KEY and applied DEBUG=True fallback
+OK: openlims.settings.test stripped whitespace SECRET_KEY and applied DEBUG=True fallback
