@@ -1,4 +1,4 @@
-=== PHASE 1 CI RUN 51804033270 (scope=m3-accounts, sha=d4f9b66a45f941534f82fe0c461f6a71a26b0f2d) ===
+=== PHASE 1 CI RUN 51804523242 (scope=m2-core, sha=d4f9b66a45f941534f82fe0c461f6a71a26b0f2d) ===
 Requirement already satisfied: pip in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (26.3.1)
 Obtaining file:///home/runner/work/openlims/openlims
   Installing build dependencies: started
@@ -7,7 +7,7 @@ Obtaining file:///home/runner/work/openlims/openlims
   Checking if build backend supports build_editable: finished with status 'done'
   Getting requirements to build editable: started
   Getting requirements to build editable: finished with status 'done'
-  /tmp/pip-build-env-36s290rf/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-v1gwges5/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -23,7 +23,7 @@ Obtaining file:///home/runner/work/openlims/openlims
     corresp(dist, value, root_dir)
   Preparing editable metadata (pyproject.toml): started
   Preparing editable metadata (pyproject.toml): finished with status 'done'
-  /tmp/pip-build-env-36s290rf/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-v1gwges5/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -286,7 +286,7 @@ Using cached pycparser-3.12-py3-none-any.whl (62 kB)
 Building wheels for collected packages: openlims
   Building editable for openlims (pyproject.toml): started
   Building editable for openlims (pyproject.toml): finished with status 'done'
-  /tmp/pip-build-env-36s290rf/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-v1gwges5/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -300,7 +300,7 @@ Building wheels for collected packages: openlims
   
   !!
     corresp(dist, value, root_dir)
-  /tmp/pip-build-env-36s290rf/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
+  /tmp/pip-build-env-v1gwges5/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
   !!
   
           ********************************************************************************
@@ -310,8 +310,8 @@ Building wheels for collected packages: openlims
   
   !!
     with strategy, WheelFile(wheel_path, "w") as wheel_obj:
-  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=d90136ebdefa9cecdc6a63658c89763dc1277baf8c1121aa82be6ad521a9bbc9
-  Stored in directory: /tmp/pip-ephem-wheel-cache-anc2jm8v/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
+  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=1da166c225adb061ccc40e1c9367cebc78292b12da7146fe38e39fc8eae98545
+  Stored in directory: /tmp/pip-ephem-wheel-cache-nmi2d2rp/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
 Successfully built openlims
 Installing collected packages: filetype, whitenoise, urllib3, uritemplate, typing-extensions, sqlparse, ruff, rpds-py, qrcode, PyYAML, python-multipart, python-dotenv, pyjwt, pygments, pycparser, pyasn1, psycopg-binary, protobuf, pluggy, packaging, oauthlib, nh3, markdown, iniconfig, inflection, idna, httpx-sse, h11, gunicorn, google-crc32c, Faker, click, charset_normalizer, certifi, attrs, asgiref, annotated-types, uvicorn, typing-inspection, requests, referencing, pytest, pydantic-core, pyasn1-modules, psycopg-pool, psycopg, proto-plus, opentelemetry-api, httpcore, googleapis-common-protos, google-resumable-media, factory-boy, django, cffi, anyio, uvicorn-worker, starlette, pytest-django, pytest-asyncio, pydantic, jsonschema-specifications, httpx, drf-spectacular-sidecar, djangorestframework, django-storages, django-filter, django-csp, django-allauth, dj-database-url, cryptography, argon2-cffi-bindings, sse-starlette, pydantic-settings, jsonschema, google-auth, fido2, argon2-cffi, mcp, google-api-core, drf-spectacular, google-cloud-core, google-cloud-storage, openlims
 
@@ -321,13 +321,14 @@ Successfully installed Faker-40.83.0 PyYAML-6.0.5 annotated-types-0.8.0 anyio-4.
 All checks passed!
 39 files already formatted
 
-=== M3 ACCOUNTS STANDALONE PG16 CHECKS ===
+=== M2 CORE STANDALONE PG16 CHECKS ===
+OK: filetype, MultiFernet, GoogleCloudStorage importable
 System check identified no issues (0 silenced).
-No changes detected in app 'accounts'
 No changes detected in app 'core'
-OK: Django check & makemigrations --check --dry-run (accounts, core)
+OK: check & makemigrations core --check --dry-run passed
+OK: /healthz (0 SQL) & unmigrated /readyz (503, uncached) passed
 Operations to perform:
-  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
+  Apply all migrations: auth, contenttypes, core, sessions
 Running migrations:
   Applying contenttypes.0001_initial... OK
   Applying contenttypes.0002_remove_content_type_name... OK
@@ -343,72 +344,20 @@ Running migrations:
   Applying auth.0010_alter_group_name_max_length... OK
   Applying auth.0011_update_proxy_permissions... OK
   Applying auth.0012_alter_user_first_name_max_length... OK
-  Applying accounts.0001_initial... OK
-  Applying account.0001_initial... OK
-  Applying account.0002_email_max_length... OK
-  Applying account.0003_alter_emailaddress_create_unique_verified_email... OK
-  Applying account.0004_alter_emailaddress_drop_unique_email... OK
-  Applying account.0005_emailaddress_idx_upper_email... OK
-  Applying account.0006_emailaddress_lower... OK
-  Applying account.0007_emailaddress_idx_email... OK
-  Applying account.0008_emailaddress_unique_primary_email_fixup... OK
-  Applying account.0009_emailaddress_unique_primary_email... OK
-  Applying admin.0001_initial... OK
-  Applying admin.0002_logentry_remove_auto_add... OK
-  Applying admin.0003_logentry_add_action_flag_choices... OK
   Applying core.0001_initial... OK
-  Applying mfa.0001_initial... OK
-  Applying mfa.0002_authenticator_timestamps... OK
-  Applying mfa.0003_authenticator_type_uniq... OK
-  Applying sessions.0001_initial... OK
-  Applying socialaccount.0001_initial... OK
-  Applying socialaccount.0002_token_max_lengths... OK
-  Applying socialaccount.0003_extra_data_default_dict... OK
-  Applying socialaccount.0004_app_provider_id_settings... OK
-  Applying socialaccount.0005_socialtoken_nullable_app... OK
-  Applying socialaccount.0006_alter_socialaccount_extra_data... OK
-OK: migrate, user_custom_data_gin index, exact 9-column SSOProviderConfig
+  Applying sessions.0001_initial...Readiness DB check failed: OperationalError
+Skipping suspicious storage path during quota calculation.
+Skipping suspicious storage path during quota calculation.
+ OK
 Cache table 'django_cache_table' already exists.
-seed_openlims complete: lab_created=True, permissions_created=44, roles_created=5, grants_created=137, policy_created=True.
-seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
-seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
-OK: createcachetable & seed_openlims idempotent (non-re-granting verified)
-Operations to perform:
-  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
-Running migrations:
-  No migrations to apply.
-Cache table 'django_cache_table' already exists.
-seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
-Created initial superuser admin@example.org with admin role in default lab.
-bootstrap_db complete.
-Operations to perform:
-  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
-Running migrations:
-  No migrations to apply.
-Cache table 'django_cache_table' already exists.
-seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
-Initial superuser admin@example.org already exists; preserving existing credentials.
-bootstrap_db complete.
-Operations to perform:
-  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
-Running migrations:
-  No migrations to apply.
-Cache table 'django_cache_table' already exists.
-seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
-Initial superuser admin@example.org already exists; preserving existing credentials.
-bootstrap_db complete.
-OK: concurrent bootstrap_db advisory lock & password preservation
-Rotated 506 value(s) in accounts_user.encrypted_data.
-Rotated 1 value(s) in accounts_ssoproviderconfig.client_secret.
-rotate_encryption_keys complete: columns_scanned=2, rows_rotated=507.
-Rotated 506 value(s) in accounts_user.encrypted_data.
-Rotated 1 value(s) in accounts_ssoproviderconfig.client_secret.
-rotate_encryption_keys complete: columns_scanned=2, rows_rotated=507.
-OK: rotate_encryption_keys (505 bulk Users + raw 9-col SSO + double-rotate no-wrap)
-seed_openlims complete: lab_created=False, permissions_created=44, roles_created=4, grants_created=137, policy_created=True.
-OK: OpenLIMSUserManager & create_superuser-before-seed_openlims ordering
-OK: OpenLIMSAccountAdapter, OpenLIMSSocialAccountAdapter & apply_oidc_group_mappings
-OK: get_effective_permissions, has_permission & API-key-before-superadmin
-OK: APIKey format, constant-time, throttling, MCP/expiry/revocation & validation
-OK: non-escalation, system role immutability, PROTECT & concurrent last-admin guard
-OK: SecurityPolicy, RequestContextMiddleware & Enforce2FAMiddleware (sync+async+CSP)
+OK: migrate & idempotent createcachetable passed
+OK: /readyz recovery, SELECT 1, 60s cache, DB outage sanitization passed
+OK: RequestContext isolation & foreign token checks passed
+OK: encryption helpers, fields, dynamic keys, rotate_token passed
+OK: CustomDataMixin & CodeSequence (incl. 10-thread race) passed
+OK: files.py validation, OOXML guards, BiDi/ext, traversal, serving passed
+OK: redaction.py scrubbing, cycles/depth/DAG-budget/Mappings/case/bytes, FIFO hooks passed
+cleanup_orphan_files (delete) complete: scanned=0, orphans=0, deleted=0.
+OK: cleanup_orphan_files (errors/markers/hazards/symlinks/spaces), quota, FieldFile passed
+OK: rotate_encryption_keys (505 rows, batch2-rollback, NULL/'', timestamp, corrupt, secret-EPQ/CAS) passed
+OK: seed_openlims (44 perms / 5 roles) & bootstrap_db fail-fast passed
