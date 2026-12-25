@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: Test scope to execute (m1/m2-core run standalone checks; m2/m3/m4/full require apps/core, apps/accounts, apps/audit, apps/ui)
+        description: Test scope to execute (m1/m2-core/m3-accounts run standalone checks; m2/m3/m4/full require apps/core, apps/accounts, apps/audit, apps/ui)
         required: false
         default: full
         type: choice
         options:
           - m1
           - m2-core
+          - m3-accounts
           - m2
           - m3
           - m4
@@ -54,11 +55,11 @@ jobs:
         run: |
           set -euo pipefail
           case "$CI_SCOPE" in
-            m1|m2-core|m2|m3|m4|full)
+            m1|m2-core|m3-accounts|m2|m3|m4|full)
               echo "Validated CI_SCOPE=${CI_SCOPE}"
               ;;
             *)
-              echo "ERROR: unsupported CI_SCOPE='${CI_SCOPE}' (expected m1|m2-core|m2|m3|m4|full)." >&2
+              echo "ERROR: unsupported CI_SCOPE='${CI_SCOPE}' (expected m1|m2-core|m3-accounts|m2|m3|m4|full)." >&2
               exit 1
               ;;
           esac
@@ -1827,8 +1828,1029 @@ jobs:
               tmp_root.cleanup()
           PY
 
+      - name: Verify M3 accounts app against PostgreSQL 16 (standalone)
+        if: env.CI_SCOPE == 'm3-accounts'
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== M3 ACCOUNTS STANDALONE PG16 CHECKS ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          python - <<'PY' 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
+          import asyncio
+          import base64
+          import hashlib
+          import hmac
+          import json
+          import os
+          import re
+          import sys
+          import tempfile
+          import threading
+          import time
+          import types
+          from datetime import timedelta
+          from pathlib import Path
+          from unittest import mock
+
+          import dj_database_url
+          import django
+          from cryptography.fernet import Fernet
+          from django.conf import settings
+          from django.core.exceptions import PermissionDenied, ValidationError
+          from django.core.management import call_command
+          from django.db import IntegrityError, connection, connections, transaction
+          from django.db.models.deletion import ProtectedError
+          from django.http import HttpResponse, JsonResponse
+          from django.test import Client, RequestFactory, override_settings
+          from django.test.utils import CaptureQueriesContext
+          from django.urls import include, path
+          from django.utils import timezone
+
+          key1 = Fernet.generate_key().decode("ascii")
+          key2 = Fernet.generate_key().decode("ascii")
+          tmp_root = tempfile.TemporaryDirectory(prefix="openlims-m3-accounts-")
+
+          # Build an inline URLconf module so apps.ui / apps.audit are not required.
+          urlmod = types.ModuleType("_m3_accounts_urls")
+
+          from apps.core.views import healthz, readyz
+
+          def _ok_view(_request):
+              return HttpResponse("ok")
+
+          def _boom_view(_request):
+              raise RuntimeError("boom")
+
+          def _ctx_view(_request):
+              from apps.core.context import get_request_context
+
+              ctx = get_request_context()
+              return JsonResponse(
+                  {
+                      "actor_id": ctx.actor_id if ctx else None,
+                      "actor_roles": list(ctx.actor_roles) if ctx else [],
+                      "ip_address": ctx.ip_address if ctx else None,
+                      "request_id": ctx.request_id if ctx else "",
+                      "source": ctx.source if ctx else "",
+                  }
+              )
+
+          urlmod.urlpatterns = [
+              path("healthz", healthz, name="healthz"),
+              path("readyz", readyz, name="readyz"),
+              path("accounts/", include("allauth.urls")),
+              path("api/v1/probe/", _ok_view, name="api_probe"),
+              path("mcp/", _ok_view, name="mcp_probe"),
+              path("static/probe.css", _ok_view, name="static_probe"),
+              path("boom/", _boom_view, name="boom"),
+              path("ctx/", _ctx_view, name="ctx"),
+              path("", _ok_view, name="home"),
+          ]
+          sys.modules["_m3_accounts_urls"] = urlmod
+
+          settings.configure(
+              SECRET_KEY=base64.urlsafe_b64encode(os.urandom(48)).decode("ascii"),
+              DEBUG=False,
+              ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"],
+              INSTALLED_APPS=[
+                  "django.contrib.admin",
+                  "django.contrib.auth",
+                  "django.contrib.contenttypes",
+                  "django.contrib.sessions",
+                  "django.contrib.messages",
+                  "django.contrib.staticfiles",
+                  "csp",
+                  "allauth",
+                  "allauth.account",
+                  "allauth.socialaccount",
+                  "allauth.socialaccount.providers.openid_connect",
+                  "allauth.mfa",
+                  "apps.core",
+                  "apps.accounts",
+              ],
+              MIDDLEWARE=[
+                  "django.middleware.security.SecurityMiddleware",
+                  "whitenoise.middleware.WhiteNoiseMiddleware",
+                  "django.contrib.sessions.middleware.SessionMiddleware",
+                  "django.middleware.common.CommonMiddleware",
+                  "django.middleware.csrf.CsrfViewMiddleware",
+                  "django.contrib.auth.middleware.AuthenticationMiddleware",
+                  "allauth.account.middleware.AccountMiddleware",
+                  "apps.accounts.middleware.RequestContextMiddleware",
+                  "apps.accounts.middleware.Enforce2FAMiddleware",
+                  "csp.middleware.CSPMiddleware",
+              ],
+              ROOT_URLCONF="_m3_accounts_urls",
+              TEMPLATES=[
+                  {
+                      "BACKEND": "django.template.backends.django.DjangoTemplates",
+                      "DIRS": [],
+                      "APP_DIRS": True,
+                      "OPTIONS": {
+                          "context_processors": [
+                              "django.template.context_processors.debug",
+                              "django.template.context_processors.request",
+                              "django.contrib.auth.context_processors.auth",
+                              "django.contrib.messages.context_processors.messages",
+                          ],
+                      },
+                  },
+              ],
+              DATABASES={
+                  "default": dj_database_url.parse(
+                      os.environ["DATABASE_URL"],
+                      conn_max_age=0,
+                      conn_health_checks=True,
+                  )
+              },
+              CACHES={
+                  "default": {
+                      "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+                      "LOCATION": "django_cache_table",
+                  }
+              },
+              AUTH_USER_MODEL="accounts.User",
+              PASSWORD_HASHERS=[
+                  "django.contrib.auth.hashers.Argon2PasswordHasher",
+                  "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+              ],
+              AUTHENTICATION_BACKENDS=[
+                  "django.contrib.auth.backends.ModelBackend",
+                  "allauth.account.auth_backends.AuthenticationBackend",
+              ],
+              ACCOUNT_USER_MODEL_USERNAME_FIELD=None,
+              ACCOUNT_LOGIN_METHODS={"email"},
+              ACCOUNT_SIGNUP_FIELDS=["email*"],
+              ACCOUNT_EMAIL_VERIFICATION="optional",
+              MFA_SUPPORTED_TYPES=["totp", "recovery_codes", "webauthn"],
+              ACCOUNT_ADAPTER="apps.accounts.adapters.OpenLIMSAccountAdapter",
+              SOCIALACCOUNT_ADAPTER="apps.accounts.adapters.OpenLIMSSocialAccountAdapter",
+              LOGIN_REDIRECT_URL="/",
+              ACCOUNT_LOGOUT_REDIRECT_URL="/accounts/login/",
+              CONTENT_SECURITY_POLICY={
+                  "DIRECTIVES": {
+                      "default-src": ["'self'"],
+                      "script-src": ["'self'"],
+                      "style-src": ["'self'", "'unsafe-inline'"],
+                      "img-src": ["'self'", "data:", "blob:"],
+                      "connect-src": ["'self'"],
+                  }
+              },
+              SESSION_SAVE_EVERY_REQUEST=True,
+              STATIC_URL="/static/",
+              MEDIA_ROOT=str(Path(tmp_root.name) / "media"),
+              OPENLIMS_ENCRYPTION_KEYS=[key1],
+              DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
+              USE_TZ=True,
+              TIME_ZONE="UTC",
+          )
+          django.setup()
+
+          from allauth.core.exceptions import ImmediateHttpResponse
+          from allauth.mfa.models import Authenticator
+          from allauth.socialaccount.models import SocialApp
+
+          from apps.accounts.adapters import (
+              OpenLIMSAccountAdapter,
+              OpenLIMSSocialAccountAdapter,
+          )
+          from apps.accounts.middleware import Enforce2FAMiddleware, RequestContextMiddleware
+          from apps.accounts.models import (
+              APIKey,
+              Lab,
+              OIDCGroupRoleMapping,
+              PermissionDefinition,
+              Role,
+              RolePermission,
+              SecurityPolicy,
+              SSOProviderConfig,
+              User,
+          )
+          from apps.accounts.permissions import (
+              clear_permission_cache,
+              get_effective_permissions,
+              has_permission,
+          )
+          from apps.accounts.services import (
+              authenticate_api_key_token,
+              create_api_key,
+              create_or_update_lab,
+              create_role,
+              create_user_account,
+              delete_custom_role,
+              reset_user_auth,
+              revoke_api_key,
+              update_role_permissions,
+              update_security_policy,
+              update_user_account,
+              upsert_oidc_group_mapping,
+              upsert_sso_provider,
+          )
+          from apps.accounts.sso import apply_oidc_group_mappings
+          from apps.core.context import get_request_context
+          from apps.core.management.commands.seed_openlims import CORE_PERMISSIONS
+
+          try:
+              # 1. System check & zero migration drift
+              call_command("check")
+              call_command("makemigrations", "accounts", "--check", "--dry-run")
+              call_command("makemigrations", "core", "--check", "--dry-run")
+              print("OK: Django check & makemigrations --check --dry-run (accounts, core)")
+
+              # 2. Clean migrate, GIN index check, exact 9-column SSOProviderConfig check
+              call_command("migrate", "--noinput")
+              with connection.cursor() as cur:
+                  cur.execute(
+                      "SELECT indexdef FROM pg_indexes "
+                      "WHERE tablename = 'accounts_user' AND indexname = 'user_custom_data_gin'"
+                  )
+                  row = cur.fetchone()
+                  assert row is not None and "gin" in row[0].lower(), f"Missing GIN index: {row}"
+                  cur.execute(
+                      "SELECT column_name FROM information_schema.columns "
+                      "WHERE table_name = 'accounts_ssoproviderconfig' AND column_name <> 'id'"
+                  )
+                  sso_cols = {r[0] for r in cur.fetchall()}
+                  expected_sso_cols = {
+                      "provider_id",
+                      "name",
+                      "issuer_url",
+                      "client_id",
+                      "client_secret",
+                      "group_claim",
+                      "sync_roles_on_login",
+                      "is_enabled",
+                      "updated_at",
+                  }
+                  assert sso_cols == expected_sso_cols, f"SSOProviderConfig cols mismatch: {sso_cols}"
+              print("OK: migrate, user_custom_data_gin index, exact 9-column SSOProviderConfig")
+
+              # 3. Idempotent createcachetable & seed_openlims (non-re-granting check)
+              call_command("createcachetable")
+              call_command("createcachetable")
+              call_command("seed_openlims")
+              call_command("seed_openlims")
+              assert Lab.objects.filter(slug="default").count() == 1
+              expected_codes = {code for code, _, _, _ in CORE_PERMISSIONS}
+              assert set(PermissionDefinition.objects.values_list("code", flat=True)) == expected_codes
+              assert PermissionDefinition.objects.count() == 44
+              assert Role.objects.filter(is_system=True).count() == 5
+              policy = SecurityPolicy.load()
+              assert policy.pk == 1 and policy.session_timeout_minutes == 480
+              assert policy.default_new_user_role.slug == "lab_member"
+              lm_role = Role.objects.get(slug="lab_member")
+              revoked_rp = RolePermission.objects.get(role=lm_role, permission__code="eln.edit")
+              saved_scope = revoked_rp.scope
+              revoked_rp.delete()
+              call_command("seed_openlims")
+              assert not RolePermission.objects.filter(role=lm_role, permission__code="eln.edit").exists()
+              RolePermission.objects.create(
+                  role=lm_role,
+                  permission=PermissionDefinition.objects.get(code="eln.edit"),
+                  scope=saved_scope,
+              )
+              print("OK: createcachetable & seed_openlims idempotent (non-re-granting verified)")
+
+              # 4. Concurrent bootstrap_db advisory lock (88421001) + preserve password
+              bootstrap_errs = []
+
+              def _run_bootstrap():
+                  try:
+                      call_command("bootstrap_db")
+                  except BaseException as exc:
+                      bootstrap_errs.append(exc)
+                  finally:
+                      connections.close_all()
+
+              t1 = threading.Thread(target=_run_bootstrap)
+              t2 = threading.Thread(target=_run_bootstrap)
+              t1.start()
+              t2.start()
+              t1.join(timeout=60)
+              t2.join(timeout=60)
+              assert not t1.is_alive() and not t2.is_alive(), "bootstrap_db threads hung"
+              assert not bootstrap_errs, f"bootstrap_db concurrent errors: {bootstrap_errs}"
+              su_email = os.environ["DJANGO_SUPERUSER_EMAIL"].strip().lower()
+              su = User.objects.get(email=su_email)
+              assert su.is_superuser and su.is_staff
+              assert su.roles.filter(slug="admin").exists()
+              assert su.labs.filter(slug="default").exists()
+              assert su.check_password(os.environ["DJANGO_SUPERUSER_PASSWORD"])
+              with mock.patch.dict(
+                  os.environ,
+                  {"DJANGO_SUPERUSER_PASSWORD": "different-password-should-not-overwrite"},
+              ):
+                  call_command("bootstrap_db")
+              su.refresh_from_db()
+              assert su.check_password(os.environ["DJANGO_SUPERUSER_PASSWORD"])
+              print("OK: concurrent bootstrap_db advisory lock & password preservation")
+
+              # 5. rotate_encryption_keys auto-discovery (505 bulk_create Users + raw SQL 9-col SSO)
+              bulk_users = [
+                  User(
+                      email=f"bulk-{i}@example.org",
+                      password="!",
+                      encrypted_data={"idx": i, "tag": "secret-note"},
+                  )
+                  for i in range(505)
+              ]
+              User.objects.bulk_create(bulk_users)
+              with connection.cursor() as cur:
+                  cur.execute(
+                      "INSERT INTO accounts_ssoproviderconfig "
+                      "(provider_id, name, issuer_url, client_id, client_secret, "
+                      "group_claim, sync_roles_on_login, is_enabled, updated_at) "
+                      "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())",
+                      [
+                          "raw-empty-sso",
+                          "Raw Empty",
+                          "https://idp.example.org",
+                          "raw-cid",
+                          "",
+                          "groups",
+                          True,
+                          False,
+                      ],
+                  )
+              sso_rot = upsert_sso_provider(
+                  su,
+                  provider_id="rot-sso",
+                  name="Rotation SSO",
+                  issuer_url="https://idp-rot.example.org",
+                  client_id="rot-cid",
+                  client_secret="initial-idp-secret-value",
+              )
+              with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                  call_command("rotate_encryption_keys")
+                  call_command("rotate_encryption_keys")
+              with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2]):
+                  assert User.objects.get(email="bulk-0@example.org").encrypted_data == {
+                      "idx": 0,
+                      "tag": "secret-note",
+                  }
+                  assert User.objects.get(email="bulk-504@example.org").encrypted_data == {
+                      "idx": 504,
+                      "tag": "secret-note",
+                  }
+                  assert SSOProviderConfig.objects.get(pk=sso_rot.pk).client_secret == (
+                      "initial-idp-secret-value"
+                  )
+              with connection.cursor() as cur:
+                  cur.execute(
+                      "SELECT client_secret FROM accounts_ssoproviderconfig "
+                      "WHERE provider_id = 'raw-empty-sso'"
+                  )
+                  assert cur.fetchone()[0] == ""
+                  cur.execute(
+                      "SELECT client_secret FROM accounts_ssoproviderconfig "
+                      "WHERE provider_id = 'rot-sso'"
+                  )
+                  raw_ct = cur.fetchone()[0]
+                  assert raw_ct.startswith("gAAAAA") and raw_ct != "initial-idp-secret-value"
+              print("OK: rotate_encryption_keys (505 bulk Users + raw 9-col SSO + double-rotate no-wrap)")
+
+              # 6. Email-only User manager & create_superuser/seed_openlims ordering
+              assert User.username is None
+              assert User.USERNAME_FIELD == "email"
+              assert User.REQUIRED_FIELDS == []
+              sso_only = User.objects.create_user(email="  Mixed.Case@Example.ORG  ", password=None)
+              assert sso_only.email == "mixed.case@example.org"
+              assert not sso_only.has_usable_password()
+              assert sso_only.roles.filter(slug="lab_member").exists()
+              assert sso_only.labs.filter(slug="default").exists()
+              try:
+                  with transaction.atomic():
+                      User.objects.create_user(email="MIXED.CASE@example.org", password="pw")
+              except IntegrityError:
+                  pass
+              else:
+                  raise AssertionError("Expected IntegrityError on case-insensitive dup email")
+              for bad_email in ("", "   ", None):
+                  try:
+                      User.objects.create_user(email=bad_email)
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValueError for email={bad_email!r}")
+              for bad_kw in ({"is_staff": False}, {"is_superuser": False}):
+                  try:
+                      User.objects.create_superuser(email="bad-su@example.org", password="pw", **bad_kw)
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValueError for {bad_kw}")
+              try:
+                  User.objects.create_superuser(email="bad-su2@example.org", password="")
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValueError for blank superuser password")
+
+              class _Rollback(Exception):
+                  pass
+
+              try:
+                  with transaction.atomic():
+                      SecurityPolicy.objects.all().delete()
+                      OIDCGroupRoleMapping.objects.all().delete()
+                      RolePermission.objects.all().delete()
+                      PermissionDefinition.objects.all().delete()
+                      User.objects.all().delete()
+                      Role.objects.all().delete()
+                      Lab.objects.all().delete()
+                      first_su = User.objects.create_superuser(
+                          email="first-su@example.org",
+                          password="strong-ci-password-123",
+                      )
+                      assert first_su.roles.filter(slug="admin").exists()
+                      assert first_su.labs.filter(slug="default").exists()
+                      call_command("seed_openlims")
+                      assert PermissionDefinition.objects.count() == 44
+                      assert RolePermission.objects.filter(role__slug="admin").count() == 44
+                      raise _Rollback()
+              except _Rollback:
+                  pass
+              print("OK: OpenLIMSUserManager & create_superuser-before-seed_openlims ordering")
+
+              # 7. Adapters & OIDC group sync
+              rf = RequestFactory()
+              req = rf.get("/")
+              from django.contrib.sessions.backends.db import SessionStore
+
+              req.session = SessionStore()
+              req.session.create()
+              acc_adapter = OpenLIMSAccountAdapter()
+              assert acc_adapter.is_open_for_signup(req) is False
+
+              # Stale plaintext SocialApp row must NEVER be leaked by list_apps()
+              SocialApp.objects.create(
+                  provider="openid_connect",
+                  provider_id="db-leak-idp",
+                  name="Leaked DB App",
+                  client_id="leak-cid",
+                  secret="leak-secret",
+              )
+              enabled_sso = upsert_sso_provider(
+                  su,
+                  provider_id="corp-idp",
+                  name="Corp IdP",
+                  issuer_url="https://login.example.org",
+                  client_id="corp-cid",
+                  client_secret="corp-secret-value",
+                  group_claim="realm_access.roles",
+                  sync_roles_on_login=True,
+                  is_enabled=True,
+              )
+              disabled_sso = upsert_sso_provider(
+                  su,
+                  provider_id="off-idp",
+                  name="Off IdP",
+                  issuer_url="https://off.example.org",
+                  client_id="off-cid",
+                  client_secret="off-secret-value",
+                  is_enabled=False,
+              )
+              sa_adapter = OpenLIMSSocialAccountAdapter()
+              apps_all = sa_adapter.list_apps(req, provider="openid_connect")
+              ids_all = {a.provider_id for a in apps_all}
+              assert "corp-idp" in ids_all and "off-idp" not in ids_all and "db-leak-idp" not in ids_all
+              corp_app = next(a for a in apps_all if a.provider_id == "corp-idp")
+              assert corp_app.pk is None
+              assert corp_app.secret == "corp-secret-value"
+              assert corp_app.settings == {"server_url": "https://login.example.org", "fetch_userinfo": True}
+              assert len(sa_adapter.list_apps(None, provider="corp-idp", client_id="corp-cid")) == 1
+              assert sa_adapter.list_apps(None, provider="other-idp") == []
+
+              fake_enabled_login = types.SimpleNamespace(
+                  account=types.SimpleNamespace(
+                      provider="corp-idp",
+                      extra_data={"id_token": {"auth_time": 1700000123}},
+                  ),
+                  provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
+                  is_existing=False,
+                  user=None,
+              )
+              fake_disabled_login = types.SimpleNamespace(
+                  account=types.SimpleNamespace(provider="off-idp", extra_data={}),
+                  provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="off-idp")),
+                  is_existing=False,
+                  user=None,
+              )
+              assert sa_adapter.is_open_for_signup(req, fake_enabled_login) is True
+              assert sa_adapter.is_open_for_signup(req, fake_disabled_login) is False
+              sa_adapter.pre_social_login(req, fake_enabled_login)
+              assert req.session["oidc_auth_time"] == 1700000123
+              for bad_auth in (True, "not-a-num", None):
+                  bad_login = types.SimpleNamespace(
+                      account=types.SimpleNamespace(provider="corp-idp", extra_data={"auth_time": bad_auth}),
+                      provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
+                      is_existing=False,
+                      user=None,
+                  )
+                  t_before = int(time.time())
+                  sa_adapter.pre_social_login(req, bad_login)
+                  assert req.session["oidc_auth_time"] >= t_before
+              try:
+                  sa_adapter.pre_social_login(req, fake_disabled_login)
+              except ImmediateHttpResponse as exc:
+                  assert exc.response.status_code == 403
+              else:
+                  raise AssertionError("Expected ImmediateHttpResponse for disabled provider")
+
+              disabled_user = User.objects.create_user(email="disabled-sso@example.org", is_active=False)
+              disabled_user_login = types.SimpleNamespace(
+                  account=types.SimpleNamespace(provider="corp-idp", extra_data={}),
+                  provider=types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp")),
+                  is_existing=True,
+                  user=disabled_user,
+              )
+              try:
+                  sa_adapter.pre_social_login(req, disabled_user_login)
+              except ImmediateHttpResponse:
+                  pass
+              else:
+                  raise AssertionError("Expected ImmediateHttpResponse for disabled user")
+
+              bio_lab = create_or_update_lab(su, slug="bio-lab", name="Bio Lab")
+              upsert_oidc_group_mapping(
+                  su,
+                  provider=enabled_sso,
+                  group_name="Lab Leads",
+                  role_slug="supervisor",
+                  default_lab=bio_lab,
+                  priority=10,
+              )
+              sso_member = User.objects.create_user(email="sync-me@example.org")
+              custom_keep = create_role(su, slug="keep-me", name="Keep Me")
+              sso_member.roles.add(custom_keep)
+              # Nested userinfo dotted path + string with space (must NOT split on space)
+              apply_oidc_group_mappings(
+                  sso_member,
+                  enabled_sso,
+                  {"userinfo": {"realm_access": {"roles": "Lab Leads"}}},
+              )
+              assert sso_member.roles.filter(slug="supervisor").exists()
+              assert sso_member.roles.filter(slug="keep-me").exists()
+              assert sso_member.roles.filter(slug="lab_member").exists()
+              assert sso_member.labs.filter(slug="bio-lab").exists()
+              assert sso_member.labs.filter(slug="default").exists()
+              # Disabled sync_roles_on_login -> no-op
+              no_sync_sso = upsert_sso_provider(
+                  su,
+                  provider_id="nosync-idp",
+                  name="NoSync",
+                  issuer_url="https://nosync.example.org",
+                  client_id="ns-cid",
+                  client_secret="ns-secret-val",
+                  sync_roles_on_login=False,
+              )
+              upsert_oidc_group_mapping(su, provider=no_sync_sso, group_name="g", role_slug="lab_manager")
+              apply_oidc_group_mappings(sso_member, no_sync_sso, {"groups": ["g"]})
+              assert not sso_member.roles.filter(slug="lab_manager").exists()
+              apply_oidc_group_mappings(disabled_user, enabled_sso, {"realm_access": {"roles": ["Lab Leads"]}})
+              assert not disabled_user.roles.filter(slug="supervisor").exists()
+              apply_oidc_group_mappings(sso_member, enabled_sso, "malformed-claims")
+              # Also verify save_user attaches default role & lab and syncs groups
+              new_social_user = User(email="NEW.SSO@example.org")
+              class _DummySocialLogin:
+                  def __init__(self, user):
+                      self.user = user
+                      self.account = types.SimpleNamespace(
+                          provider="corp-idp",
+                          extra_data={"id_token": {"realm_access": {"roles": ["Lab Leads"]}, "auth_time": 1700000456}},
+                      )
+                      self.provider = types.SimpleNamespace(app=types.SimpleNamespace(provider_id="corp-idp"))
+                  def save(self, _request):
+                      self.user.save()
+              saved_u = sa_adapter.save_user(req, _DummySocialLogin(new_social_user))
+              assert saved_u.email == "new.sso@example.org"
+              assert not saved_u.has_usable_password()
+              assert saved_u.roles.filter(slug="supervisor").exists()
+              assert saved_u.labs.filter(slug="bio-lab").exists()
+              assert req.session["oidc_auth_time"] == 1700000456
+              print("OK: OpenLIMSAccountAdapter, OpenLIMSSocialAccountAdapter & apply_oidc_group_mappings")
+
+              # 8. Permissions (all > lab > own, single query, shallow copy, API key before superadmin)
+              lab_a = create_or_update_lab(su, slug="lab-a", name="Lab A")
+              lab_b = create_or_update_lab(su, slug="lab-b", name="Lab B")
+              alice = User.objects.create_user(email="alice@example.org")
+              alice.roles.set([Role.objects.get(slug="lab_member")])
+              alice.labs.set([lab_a])
+              bob = User.objects.create_user(email="bob@example.org")
+              bob.roles.set([Role.objects.get(slug="lab_member")])
+              bob.labs.set([lab_b])
+              mgr = User.objects.create_user(email="mgr@example.org")
+              mgr.roles.set([Role.objects.get(slug="lab_manager")])
+              mgr.labs.set([lab_a])
+              it_user = User.objects.create_user(email="it@example.org")
+              it_user.roles.set([Role.objects.get(slug="it_support")])
+              it_user.labs.set([lab_a])
+
+              assert get_effective_permissions(None) == {}
+              assert get_effective_permissions(disabled_user) == {}
+              assert has_permission(disabled_user, "roles.manage") is False
+              bare_superuser = User.objects.create_user(email="bare@example.org", is_superuser=True)
+              bare_superuser.roles.clear()
+              assert has_permission(bare_superuser, "roles.manage") is False
+
+              clear_permission_cache(alice)
+              with CaptureQueriesContext(connection) as qctx:
+                  eff1 = get_effective_permissions(alice)
+                  eff2 = get_effective_permissions(alice)
+              assert len(qctx) == 2  # is_superadmin check + single RolePermission query
+              eff1["roles.manage"] = "all"
+              assert "roles.manage" not in eff2
+              assert "roles.manage" not in get_effective_permissions(alice)
+              # Multi-role merge: lab_member (audit.view=own) + lab_manager (audit.view=lab) -> lab
+              alice.roles.add(Role.objects.get(slug="lab_manager"))
+              fresh_alice = User.objects.get(pk=alice.pk)
+              assert get_effective_permissions(fresh_alice)["audit.view"] == "lab"
+              # Immediate revocation on next request (fresh instance)
+              alice.roles.remove(Role.objects.get(slug="lab_manager"))
+              assert get_effective_permissions(User.objects.get(pk=alice.pk))["audit.view"] == "own"
+
+              # Object scopes & system AuditEvent isolation
+              class _FakeAuditMeta:
+                  label_lower = "audit.auditevent"
+
+              sys_ev = types.SimpleNamespace(_meta=_FakeAuditMeta(), lab_id=None, actor_id=alice.pk)
+              lab_a_ev = types.SimpleNamespace(_meta=_FakeAuditMeta(), lab_id=lab_a.pk, actor_id=alice.pk)
+              lab_b_ev = types.SimpleNamespace(_meta=_FakeAuditMeta(), lab_id=lab_b.pk, actor_id=bob.pk)
+              assert has_permission(su, "audit.view_system", sys_ev) is True
+              assert has_permission(it_user, "audit.view_system", sys_ev) is True
+              assert has_permission(mgr, "audit.view_system", sys_ev) is False
+              assert has_permission(mgr, "audit.view", sys_ev) is False
+              assert has_permission(mgr, "audit.view", lab_a_ev) is True
+              assert has_permission(mgr, "audit.view", lab_b_ev) is False
+              assert has_permission(alice, "audit.view", sys_ev) is False
+              assert has_permission(alice, "audit.view", lab_a_ev) is True
+              assert has_permission(alice, "audit.view", lab_b_ev) is False
+              assert has_permission(mgr, "users.view", alice) is True
+              assert has_permission(mgr, "users.view", bob) is False
+              assert has_permission(alice, "users.view", alice) is True
+              assert has_permission(alice, "users.view", bob) is False
+
+              # API key scope check BEFORE superadmin
+              admin_key, admin_raw = create_api_key(su, "Admin Scoped", ["specimens.view"], allow_mcp=True)
+              assert re.fullmatch(r"[0-9a-f]{8}", admin_key.prefix) is not None
+              assert admin_raw.startswith(f"lims_live_{admin_key.prefix}_")
+              assert admin_key.key_hash == hashlib.sha256(admin_raw.encode("utf-8")).hexdigest()
+              assert has_permission(su, "specimens.view", api_key=admin_key) is True
+              assert has_permission(su, "roles.manage", api_key=admin_key) is False
+              assert has_permission(alice, "specimens.view", api_key=admin_key) is False
+              print("OK: get_effective_permissions, has_permission & API-key-before-superadmin")
+
+              # 9. APIKey authentication, constant-time, throttling, validation
+              real_compare = hmac.compare_digest
+              compare_calls = []
+
+              def _spy_compare(a, b):
+                  compare_calls.append(1)
+                  return real_compare(a, b)
+
+              with mock.patch("apps.accounts.services.hmac.compare_digest", side_effect=_spy_compare):
+                  try:
+                      authenticate_api_key_token("lims_live_deadbeef_" + ("A" * 43))
+                  except PermissionDenied:
+                      pass
+                  else:
+                      raise AssertionError("Expected PermissionDenied on unknown prefix")
+              assert len(compare_calls) == 1
+              for bad_tok in (
+                  "",
+                  f"Bearer {admin_raw}",
+                  admin_raw[:-1] + ("0" if admin_raw[-1] != "0" else "1"),
+                  f"lims_live_{admin_key.prefix.upper()}_" + ("A" * 43),
+                  "lims_live_short_" + ("A" * 43),
+                  f"lims_live_{admin_key.prefix}_short",
+              ):
+                  try:
+                      authenticate_api_key_token(bad_tok)
+                  except PermissionDenied:
+                      pass
+                  else:
+                      raise AssertionError("Expected PermissionDenied on invalid API key token")
+
+              u_auth, k_auth = authenticate_api_key_token(admin_raw, require_mcp=True)
+              assert u_auth.pk == su.pk and k_auth.last_used_at is not None
+              first_used = k_auth.last_used_at
+              _, k_auth2 = authenticate_api_key_token(admin_raw)
+              assert k_auth2.last_used_at == first_used
+              APIKey.objects.filter(pk=admin_key.pk).update(
+                  last_used_at=timezone.now() - timedelta(minutes=6)
+              )
+              _, k_auth3 = authenticate_api_key_token(admin_raw)
+              assert k_auth3.last_used_at > first_used
+
+              non_mcp_key, non_mcp_raw = create_api_key(mgr, "REST Only", ["audit.view"], allow_mcp=False)
+              try:
+                  authenticate_api_key_token(non_mcp_raw, require_mcp=True)
+              except PermissionDenied:
+                  pass
+              else:
+                  raise AssertionError("Expected PermissionDenied when allow_mcp=False")
+              exp_key, exp_raw = create_api_key(
+                  mgr,
+                  "Expired",
+                  ["audit.view"],
+                  expires_at=timezone.now() - timedelta(seconds=10),
+              )
+              try:
+                  authenticate_api_key_token(exp_raw)
+              except PermissionDenied:
+                  pass
+              else:
+                  raise AssertionError("Expected PermissionDenied on expired key")
+              assert has_permission(mgr, "audit.view", api_key=exp_key) is False
+              revoke_api_key(mgr, non_mcp_key)
+              try:
+                  authenticate_api_key_token(non_mcp_raw)
+              except PermissionDenied:
+                  pass
+              else:
+                  raise AssertionError("Expected PermissionDenied on revoked key")
+              for bad_scopes in (["*"], ["audit.*"], ["no.such.perm"], "audit.view", []):
+                  try:
+                      create_api_key(su, "Bad", bad_scopes)
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValidationError for scopes={bad_scopes!r}")
+              try:
+                  create_api_key(mgr, "Esc", ["roles.manage"])
+              except PermissionDenied:
+                  pass
+              else:
+                  raise AssertionError("Expected PermissionDenied for unheld scope")
+              print("OK: APIKey format, constant-time, throttling, MCP/expiry/revocation & validation")
+
+              # 10. Non-escalation, system role immutability, PROTECT, concurrent last-admin guard
+              for fn in (
+                  lambda: upsert_sso_provider(
+                      it_user,
+                      provider_id="x",
+                      name="X",
+                      issuer_url="https://x.example.org",
+                      client_id="c",
+                      client_secret="s",
+                  ),
+                  lambda: update_security_policy(it_user, session_timeout_minutes=60),
+                  lambda: upsert_oidc_group_mapping(
+                      it_user,
+                      provider=enabled_sso,
+                      group_name="g-admin",
+                      role_slug="admin",
+                  ),
+                  lambda: create_role(
+                      it_user,
+                      slug="esc-role",
+                      name="Esc",
+                      permissions={"roles.manage": "all"},
+                  ),
+                  lambda: update_user_account(it_user, su, first_name="Hacked"),
+                  lambda: reset_user_auth(it_user, su, new_password="hacked-password-123"),
+              ):
+                  try:
+                      fn()
+                  except PermissionDenied:
+                      pass
+                  else:
+                      raise AssertionError("Expected PermissionDenied for privilege escalation")
+              # it_support IS allowed to map to supervisor
+              upsert_oidc_group_mapping(
+                  it_user,
+                  provider=enabled_sso,
+                  group_name="bio-supervisors",
+                  role_slug="supervisor",
+                  default_lab=lab_a,
+              )
+              # Custom role CRUD, reason enforcement, system immutability, PROTECT
+              qa_role = create_role(
+                  su,
+                  slug="qa-reviewer",
+                  name="QA Reviewer",
+                  permissions={"audit.view": "lab"},
+              )
+              try:
+                  update_role_permissions(su, Role.objects.get(slug="admin"), {}, reason="try")
+              except PermissionDenied:
+                  pass
+              else:
+                  raise AssertionError("Expected PermissionDenied modifying admin role")
+              try:
+                  update_role_permissions(su, qa_role, {"audit.view": "all"}, reason="   ")
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError for blank change reason")
+              update_role_permissions(su, qa_role, {"audit.view": "all"}, reason="Approved QA change")
+              for sys_slug in ("admin", "it_support", "lab_manager", "supervisor", "lab_member"):
+                  try:
+                      delete_custom_role(su, Role.objects.get(slug=sys_slug), reason="nope")
+                  except PermissionDenied:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected PermissionDenied deleting system role {sys_slug}")
+              ref_mapping = upsert_oidc_group_mapping(
+                  su,
+                  provider=enabled_sso,
+                  group_name="qa-grp",
+                  role=qa_role,
+              )
+              alice.roles.add(qa_role)
+              try:
+                  delete_custom_role(
+                      su,
+                      qa_role,
+                      reassign_to=Role.objects.get(slug="supervisor"),
+                      reason="blocked",
+                  )
+              except ProtectedError:
+                  pass
+              else:
+                  raise AssertionError("Expected ProtectedError deleting mapped role")
+              assert not alice.roles.filter(slug="supervisor").exists()
+              ref_mapping.delete()
+              delete_custom_role(
+                  su,
+                  qa_role,
+                  reassign_to=Role.objects.get(slug="supervisor"),
+                  reason="cleanup",
+              )
+              assert alice.roles.filter(slug="supervisor").exists()
+
+              # Concurrent last-active-admin lockout guard
+              admin2 = create_user_account(
+                  su,
+                  email="admin2@example.org",
+                  password="strong-ci-password-456",
+                  roles=[Role.objects.get(slug="admin")],
+                  labs=[lab_a],
+              )
+              barrier = threading.Barrier(2)
+              race_results = []
+              race_lock = threading.Lock()
+
+              def _deactivate(target_pk):
+                  try:
+                      tgt = User.objects.get(pk=target_pk)
+                      actor_u = User.objects.get(pk=su.pk if target_pk != su.pk else admin2.pk)
+                      barrier.wait(timeout=10)
+                      update_user_account(actor_u, tgt, is_active=False, reason="race test")
+                      with race_lock:
+                          race_results.append("ok")
+                  except ValidationError:
+                      with race_lock:
+                          race_results.append("blocked")
+                  except BaseException as exc:
+                      with race_lock:
+                          race_results.append(exc)
+                  finally:
+                      connections.close_all()
+
+              rt1 = threading.Thread(target=_deactivate, args=(su.pk,))
+              rt2 = threading.Thread(target=_deactivate, args=(admin2.pk,))
+              rt1.start()
+              rt2.start()
+              rt1.join(timeout=30)
+              rt2.join(timeout=30)
+              assert sorted(race_results) == ["blocked", "ok"], f"Unexpected race results: {race_results}"
+              assert User.objects.filter(is_active=True, roles__is_superadmin=True).distinct().count() == 1
+              # Re-activate whichever admin was deactivated for middleware tests below
+              winner_admin = User.objects.filter(is_active=True, roles__is_superadmin=True).first()
+              print("OK: non-escalation, system role immutability, PROTECT & concurrent last-admin guard")
+
+              # 11. SecurityPolicy constraints, RequestContextMiddleware & Enforce2FAMiddleware
+              for bad_id in (0, 2):
+                  try:
+                      with transaction.atomic():
+                          SecurityPolicy.objects.create(
+                              id=bad_id,
+                              session_timeout_minutes=60,
+                              default_new_user_role=Role.objects.get(slug="lab_member"),
+                          )
+                  except IntegrityError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected IntegrityError for SecurityPolicy id={bad_id}")
+              try:
+                  with transaction.atomic():
+                      SecurityPolicy.objects.filter(pk=1).update(session_timeout_minutes=0)
+              except IntegrityError:
+                  pass
+              else:
+                  raise AssertionError("Expected IntegrityError for session_timeout_minutes=0")
+              for bad_timeout in (True, False, 0, -5):
+                  try:
+                      update_security_policy(winner_admin, session_timeout_minutes=bad_timeout)
+                  except ValidationError:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected ValidationError for timeout={bad_timeout!r}")
+              update_security_policy(winner_admin, session_timeout_minutes=120)
+
+              anon_client = Client()
+              with CaptureQueriesContext(connection) as hq:
+                  hz = anon_client.get("/healthz")
+              assert hz.status_code == 200 and len(hq) == 0, f"/healthz queries={len(hq)}"
+              with CaptureQueriesContext(connection) as cq:
+                  cr = anon_client.get(
+                      "/ctx/",
+                      HTTP_X_REQUEST_ID="req\r\n-42",
+                      HTTP_X_FORWARDED_FOR="203.0.113.7, 10.0.0.1",
+                  )
+              assert cr.status_code == 200 and len(cq) == 0, f"anon /ctx/ queries={len(cq)}"
+              cdata = cr.json()
+              assert cdata["ip_address"] == "203.0.113.7"
+              assert cdata["request_id"] == "req-42"
+              assert get_request_context() is None
+              bad_ip_cr = anon_client.get("/ctx/", HTTP_X_FORWARDED_FOR="not-an-ip", REMOTE_ADDR="127.0.0.1")
+              assert bad_ip_cr.json()["ip_address"] == "127.0.0.1"
+              try:
+                  anon_client.get("/boom/")
+              except RuntimeError:
+                  pass
+              assert get_request_context() is None
+
+              # Enforce2FAMiddleware: exemptions, CSP on 302, RECOVERY_CODES-only, override tri-state
+              auth_client = Client()
+              auth_client.force_login(winner_admin)
+              for exempt in ("/healthz", "/readyz", "/static/probe.css", "/accounts/2fa/", "/api/v1/probe/", "/mcp/"):
+                  er = auth_client.get(exempt)
+                  assert er.status_code != 302, f"Exempt path {exempt} redirected"
+              r2fa = auth_client.get("/", follow=False)
+              assert r2fa.status_code == 302
+              assert "/accounts/2fa/" in r2fa.headers["Location"]
+              csp = r2fa.headers.get("Content-Security-Policy", "")
+              assert "script-src 'self'" in csp and "unsafe-eval" not in csp, f"Bad CSP on 302: {csp!r}"
+              # Session TTL applied by RequestContextMiddleware
+              assert auth_client.session.get_expiry_age() <= 120 * 60
+              assert auth_client.session.get_expiry_age() > 118 * 60
+
+              # Orphaned RECOVERY_CODES alone must NOT bypass 2FA
+              rc_auth = Authenticator.objects.create(
+                  user=winner_admin,
+                  type=Authenticator.Type.RECOVERY_CODES,
+                  data={"migrated_codes": []},
+              )
+              assert auth_client.get("/", follow=False).status_code == 302
+              rc_auth.delete()
+
+              # Tri-state require_2fa_override (test Enforce2FAMiddleware directly for 0 role queries)
+              winner_admin.require_2fa_override = False
+              winner_admin.save(update_fields=["require_2fa_override"])
+              override_req = rf.get("/")
+              override_req.user = winner_admin
+              override_mw = Enforce2FAMiddleware(lambda _req: HttpResponse("ok"))
+              with CaptureQueriesContext(connection) as oq:
+                  ok_resp = override_mw(override_req)
+              assert ok_resp.status_code == 200
+              assert len(oq) == 0, f"Expected 0 queries on override=False, got {len(oq)}: {list(oq)}"
+              assert auth_client.get("/").status_code == 200
+              winner_admin.require_2fa_override = None
+              winner_admin.save(update_fields=["require_2fa_override"])
+
+              # TOTP enrollment satisfies 2FA
+              Authenticator.objects.create(
+                  user=winner_admin,
+                  type=Authenticator.Type.TOTP,
+                  data={"secret": "JBSWY3DPEHPK3PXP"},
+              )
+              assert auth_client.get("/").status_code == 200
+
+              # Forced override on lab_member
+              bob.require_2fa_override = True
+              bob.save(update_fields=["require_2fa_override"])
+              bob_client = Client()
+              bob_client.force_login(bob)
+              assert bob_client.get("/", follow=False).status_code == 302
+
+              # Async middleware paths (ASGI safety)
+              async def _check_async_middleware():
+                  async def _inner(req_obj):
+                      ctx = get_request_context()
+                      return JsonResponse({"req_id": ctx.request_id if ctx else ""})
+
+                  rc_mw = RequestContextMiddleware(_inner)
+                  e2_mw = Enforce2FAMiddleware(_inner)
+                  async_req = rf.get("/", HTTP_X_REQUEST_ID="async-ok")
+                  async_req.user = bob
+                  async_req.session = SessionStore()
+                  r_ctx = await rc_mw(async_req)
+                  assert json.loads(r_ctx.content)["req_id"] == "async-ok"
+                  assert get_request_context() is None
+                  r_e2 = await e2_mw(async_req)
+                  assert r_e2.status_code == 302
+                  assert "script-src 'self'" in r_e2.headers.get("Content-Security-Policy", "")
+
+              asyncio.run(_check_async_middleware())
+              print("OK: SecurityPolicy, RequestContextMiddleware & Enforce2FAMiddleware (sync+async+CSP)")
+          finally:
+              connections.close_all()
+              tmp_root.cleanup()
+          PY
+
       - name: Run Django system check
-        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core' && env.CI_SCOPE != 'm3-accounts'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -1836,7 +2858,7 @@ jobs:
           python manage.py check 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Verify no missing migrations
-        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core' && env.CI_SCOPE != 'm3-accounts'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -1844,7 +2866,7 @@ jobs:
           python manage.py makemigrations --check --dry-run 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Bootstrap PostgreSQL database
-        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core' && env.CI_SCOPE != 'm3-accounts'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
@@ -1852,7 +2874,7 @@ jobs:
           python manage.py bootstrap_db 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run pytest suite
-        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core'
+        if: env.CI_SCOPE != 'm1' && env.CI_SCOPE != 'm2-core' && env.CI_SCOPE != 'm3-accounts'
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
