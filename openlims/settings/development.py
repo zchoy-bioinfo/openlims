@@ -10,7 +10,8 @@ from .base import OPENLIMS_ENCRYPTION_KEYS, validate_fernet_keys  # noqa: E402
 
 DEBUG = True
 SECRET_KEY = (
-    os.environ.get("SECRET_KEY") or "openlims-dev-only-insecure-secret-key-do-not-use-in-production"  # noqa: S105
+    os.environ.get("SECRET_KEY", "").strip()
+    or "openlims-dev-only-insecure-secret-key-do-not-use-in-production"  # noqa: S105
 )
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 CSRF_TRUSTED_ORIGINS = [

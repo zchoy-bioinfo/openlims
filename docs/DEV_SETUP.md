@@ -60,10 +60,14 @@ curl -fsSL https://cdn.jsdelivr.net/npm/@alpinejs/csp@3.14.8/dist/cdn.min.js -o 
 
 In GitHub Actions environments without direct local CDN egress, run the manual `sync-assets.yml` workflow (`.github/workflows/sync-assets.yml`) to rebuild `static/css/tailwind.css` and download both vendored JS files cleanly.
 
+`pip install -e ".[dev]"` installs `psycopg[binary,pool]>=3.2`, so optional PostgreSQL connection pooling via `OPENLIMS_DB_POOL_MAX_SIZE` works without extra packages.
+
 ## 5. Bootstrap the Database
 
 ```bash
-export $(grep -v '^#' .env | xargs)
+set -a
+source .env
+set +a
 python manage.py bootstrap_db
 ```
 
@@ -71,8 +75,10 @@ python manage.py bootstrap_db
 
 ## 6. Run the Development Server
 
+`openlims/asgi.py` defaults to `openlims.settings.production`. Pass `DJANGO_SETTINGS_MODULE=openlims.settings.development` explicitly for local development (or keep it exported from `.env`):
+
 ```bash
-uvicorn openlims.asgi:application --reload
+DJANGO_SETTINGS_MODULE=openlims.settings.development uvicorn openlims.asgi:application --reload
 ```
 
 For production-like static asset serving locally, run:

@@ -10,7 +10,7 @@ from .base import OPENLIMS_ENCRYPTION_KEYS, STORAGES, validate_fernet_keys  # no
 
 DEBUG = True
 SECRET_KEY = (
-    os.environ.get("SECRET_KEY")
+    os.environ.get("SECRET_KEY", "").strip()
     or "openlims-test-only-insecure-secret-key-do-not-use-in-production"  # noqa: S105
 )
 ALLOWED_HOSTS = ["*"]

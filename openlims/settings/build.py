@@ -8,14 +8,17 @@ container image builds without live database credentials or encryption keys.
 import base64
 import os
 
-os.environ.setdefault("DATABASE_URL", "postgres://build:build@localhost:5432/openlims")
+# Non-secret 32-byte placeholder key for build-time static asset collection only.
+_BUILD_PLACEHOLDER_KEY = base64.urlsafe_b64encode(b"openlims-build-only-placeholder!").decode(
+    "ascii"
+)
+
+os.environ["DATABASE_URL"] = "postgres://build:build@localhost:5432/openlims"
+os.environ["OPENLIMS_ENCRYPTION_KEYS"] = _BUILD_PLACEHOLDER_KEY
 
 from .base import *  # noqa: E402, F403
 
 DEBUG = False
 SECRET_KEY = "build-time-only-placeholder-key-never-use-at-runtime"  # noqa: S105
-# Non-secret 32-byte placeholder key for build-time static asset collection only.
-OPENLIMS_ENCRYPTION_KEYS = [
-    base64.urlsafe_b64encode(b"openlims-build-only-placeholder!").decode("ascii")
-]
-ALLOWED_HOSTS = ["localhost"]
+OPENLIMS_ENCRYPTION_KEYS = [_BUILD_PLACEHOLDER_KEY]
+ALLOWED_HOSTS: list[str] = []

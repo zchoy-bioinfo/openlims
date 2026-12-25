@@ -7,11 +7,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-openlims}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openlims}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - openlims_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openlims} -d ${POSTGRES_DB:-openlims}"]
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -p 5432 -U "${POSTGRES_USER:-openlims}" -d "${POSTGRES_DB:-openlims}"']
       interval: 5s
       timeout: 5s
       retries: 10

@@ -10,7 +10,10 @@ bin/
 
 # Environment variables and secrets
 .env
-*.env.local
+.env.*
+!.env.example
+*.pem
+*.key
 
 # Python bytecode and caches
 __pycache__/
@@ -23,6 +26,10 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+
+# Test and Playwright outputs
+test-results/
+playwright-report/
 
 # Django runtime / build outputs
 staticfiles/

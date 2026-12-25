@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import binascii
+import importlib.util
 import os
+import re
 from pathlib import Path
 
 import dj_database_url
@@ -12,11 +15,27 @@ from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
+_FERNET_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}=")
+_POSITIVE_INT_RE = re.compile(r"[0-9]+")
+
 
 def _env_list(name: str, default: str = "") -> list[str]:
     """Parse a comma-separated environment variable into stripped non-empty items."""
     raw = os.environ.get(name, default)
     return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _env_optional_positive_int(name: str) -> int | None:
+    """Parse an optional strictly decimal positive integer env var (>= 1)."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    if not _POSITIVE_INT_RE.fullmatch(raw):
+        raise ImproperlyConfigured(f"{name} must be a positive integer.")
+    value = int(raw, 10)
+    if value < 1:
+        raise ImproperlyConfigured(f"{name} must be >= 1.")
+    return value
 
 
 def parse_encryption_keys(raw: str) -> list[str]:
@@ -32,14 +51,22 @@ def parse_encryption_keys(raw: str) -> list[str]:
 
 
 def validate_fernet_keys(keys: list[str]) -> list[str]:
-    """Validate that at least one valid 32-byte URL-safe base64 Fernet key is configured."""
+    """Validate that at least one canonical 32-byte URL-safe base64 Fernet key is configured."""
     if not keys:
         raise ImproperlyConfigured(
             "OPENLIMS_ENCRYPTION_KEYS must define at least one valid Fernet key."
         )
     for key in keys:
+        if not isinstance(key, str) or _FERNET_KEY_RE.fullmatch(key) is None:
+            raise ImproperlyConfigured(
+                "OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key."
+            )
         try:
-            Fernet(key.encode("ascii"))
+            key_bytes = key.encode("ascii")
+            raw = base64.urlsafe_b64decode(key_bytes)
+            if len(raw) != 32 or base64.urlsafe_b64encode(raw).decode("ascii") != key:
+                raise ValueError("Non-canonical Fernet key encoding.")
+            Fernet(key_bytes)
         except (ValueError, TypeError, binascii.Error, UnicodeEncodeError) as exc:
             raise ImproperlyConfigured(
                 "OPENLIMS_ENCRYPTION_KEYS contains an invalid 32-byte URL-safe base64 Fernet key."
@@ -123,14 +150,12 @@ if DATABASES["default"].get("ENGINE") != "django.db.backends.postgresql":
         "set DATABASE_URL to a postgres:// connection string."
     )
 
-_db_pool_max_size_raw = os.environ.get("OPENLIMS_DB_POOL_MAX_SIZE", "").strip()
-if _db_pool_max_size_raw:
-    try:
-        _db_pool_max_size = int(_db_pool_max_size_raw)
-    except ValueError as exc:
-        raise ImproperlyConfigured("OPENLIMS_DB_POOL_MAX_SIZE must be a positive integer.") from exc
-    if _db_pool_max_size < 1:
-        raise ImproperlyConfigured("OPENLIMS_DB_POOL_MAX_SIZE must be >= 1.")
+_db_pool_max_size = _env_optional_positive_int("OPENLIMS_DB_POOL_MAX_SIZE")
+if _db_pool_max_size is not None:
+    if importlib.util.find_spec("psycopg_pool") is None:
+        raise ImproperlyConfigured(
+            "OPENLIMS_DB_POOL_MAX_SIZE requires psycopg_pool (install psycopg[binary,pool])."
+        )
     DATABASES["default"].setdefault("OPTIONS", {})["pool"] = {
         "min_size": 1,
         "max_size": _db_pool_max_size,
@@ -178,6 +203,7 @@ AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
+ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*"]
 ACCOUNT_EMAIL_VERIFICATION = "optional"
@@ -207,7 +233,7 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 GCS_BUCKET_NAME = os.environ.get("GCS_BUCKET_NAME", "").strip()
-MEDIA_ROOT = os.environ.get("OPENLIMS_MEDIA_ROOT", "/data/media")
+MEDIA_ROOT = os.environ.get("OPENLIMS_MEDIA_ROOT", "").strip() or "/data/media"
 MEDIA_URL = "/media/"
 
 if GCS_BUCKET_NAME:
@@ -224,10 +250,14 @@ STORAGES = {
 }
 
 # Upload bounds and allowlists
-OPENLIMS_MAX_UPLOAD_BYTES = int(os.environ.get("OPENLIMS_MAX_UPLOAD_BYTES", "26214400"))
-OPENLIMS_MAX_LAB_STORAGE_BYTES = int(
-    os.environ.get("OPENLIMS_MAX_LAB_STORAGE_BYTES", "10737418240")
+OPENLIMS_MAX_UPLOAD_BYTES = _env_optional_positive_int("OPENLIMS_MAX_UPLOAD_BYTES") or 26214400
+OPENLIMS_MAX_LAB_STORAGE_BYTES = (
+    _env_optional_positive_int("OPENLIMS_MAX_LAB_STORAGE_BYTES") or 10737418240
 )
+if OPENLIMS_MAX_UPLOAD_BYTES > OPENLIMS_MAX_LAB_STORAGE_BYTES:
+    raise ImproperlyConfigured(
+        "OPENLIMS_MAX_UPLOAD_BYTES must not exceed OPENLIMS_MAX_LAB_STORAGE_BYTES."
+    )
 OPENLIMS_ALLOWED_UPLOAD_EXTENSIONS = {
     ".pdf",
     ".png",

@@ -4,11 +4,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   inspect:
     runs-on: ubuntu-latest
+    outputs:
+      has_log: ${{ steps.scrub.outputs.has_log }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,11 +23,15 @@ jobs:
 
       - name: Install OpenLIMS dependencies
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Run Ruff lint check
-        run: ruff check .
+      - name: Run Ruff lint and format checks
+        run: |
+          set -euo pipefail
+          ruff check .
+          ruff format --check manage.py openlims/
 
       - name: Inspect installed package versions and framework APIs
         run: |
@@ -35,8 +41,8 @@ jobs:
           import importlib
           import importlib.metadata as md
           import inspect
-          import os
           import sys
+          import urllib.request
 
           print("=== PYTHON ===")
           print(sys.version)
@@ -83,11 +89,15 @@ jobs:
                   print(f"{pkg}==NOT_INSTALLED")
 
           print("\n=== PSYCOPG_POOL IMPORT CHECK ===")
-          try:
-              import psycopg_pool
-              print("psycopg_pool importable:", psycopg_pool.__version__)
-          except Exception as exc:
-              print(f"psycopg_pool import failed: {type(exc).__name__}: {exc}")
+          import psycopg_pool
+          print("psycopg_pool importable:", psycopg_pool.__version__)
+
+          print("\n=== TAILWIND v3.4.17 SHA256SUMS ===")
+          with urllib.request.urlopen(
+              "https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/sha256sums.txt",
+              timeout=30,
+          ) as resp:
+              print(resp.read().decode("utf-8").strip())
 
           # Configure minimal settings for read-only Django/allauth/csp introspection.
           def dump_source(label, fn):
@@ -139,6 +149,7 @@ jobs:
                           "APP_DIRS": True,
                       }
                   ],
+                  ACCOUNT_USER_MODEL_USERNAME_FIELD=None,
                   ACCOUNT_LOGIN_METHODS={"email"},
                   ACCOUNT_SIGNUP_FIELDS=["email*"],
                   MFA_SUPPORTED_TYPES=["totp", "recovery_codes", "webauthn"],
@@ -170,6 +181,9 @@ jobs:
               from allauth.account import app_settings as acc_settings
               from allauth.socialaccount import app_settings as sa_settings
               from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+              assert acc_settings.USER_MODEL_USERNAME_FIELD is None, (
+                  f"Expected None, got {acc_settings.USER_MODEL_USERNAME_FIELD!r}"
+              )
               lines = [
                   f"allauth.__version__={allauth.__version__}",
                   f"django.contrib.sites installed={django.apps.apps.is_installed('django.contrib.sites')}",
@@ -209,23 +223,25 @@ jobs:
           dump_info("django.allauth site check in list_apps", lambda: inspect.getsource(importlib.import_module("allauth.socialaccount.models").SocialAppManager))
           PY
 
-      - name: Verify openlims.settings.build imports cleanly
-        run: |
-          set -euo pipefail
-          python -c "import importlib, os; os.environ['DJANGO_SETTINGS_MODULE']='openlims.settings.build'; m = importlib.import_module('openlims.settings.build'); assert m.DEBUG is False; assert m.DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'; assert len(m.OPENLIMS_ENCRYPTION_KEYS) == 1; print('build settings module OK')" 2>&1 | tee -a /tmp/ci-logs/api-inspect.txt
-
-      - name: Verify production settings reject missing secrets and non-PostgreSQL DB
+      - name: Verify openlims.settings modules and edge-case validation
         run: |
           set -euo pipefail
           echo "" | tee -a /tmp/ci-logs/api-inspect.txt
           echo "=== SETTINGS VALIDATION CHECKS ===" | tee -a /tmp/ci-logs/api-inspect.txt
           python - <<'PY' 2>&1 | tee -a /tmp/ci-logs/api-inspect.txt
+          import base64
           import importlib
           import os
+          import re
           import sys
 
           from cryptography.fernet import Fernet
           from django.core.exceptions import ImproperlyConfigured
+
+          VALID_SK = "test-secret-key-at-least-50-chars-long-01234567890"
+          VALID_KEY = Fernet.generate_key().decode("ascii")
+          STD_B64_KEY = base64.b64encode(bytes(range(224, 256))).decode("ascii")
+          assert "+" in STD_B64_KEY or "/" in STD_B64_KEY
 
           def reload_mod(name):
               for k in list(sys.modules):
@@ -233,107 +249,292 @@ jobs:
                       del sys.modules[k]
               return importlib.import_module(name)
 
-          # 1. SQLite rejected by base.py
+          def expect_ic(label, mod_name, env_updates):
+              saved = os.environ.copy()
+              try:
+                  for k, v in env_updates.items():
+                      if v is None:
+                          os.environ.pop(k, None)
+                      else:
+                          os.environ[k] = v
+                  try:
+                      reload_mod(mod_name)
+                  except ImproperlyConfigured as exc:
+                      print(f"OK: {label}: {exc}")
+                  else:
+                      raise AssertionError(f"FAIL: {label} did not raise ImproperlyConfigured")
+              finally:
+                  os.environ.clear()
+                  os.environ.update(saved)
+
+          base_pg = {
+              "DATABASE_URL": "postgres://openlims:openlims@localhost:5432/openlims",
+              "OPENLIMS_ENCRYPTION_KEYS": VALID_KEY,
+              "SECRET_KEY": VALID_SK,
+              "OPENLIMS_ALLOWED_HOSTS": "lims.example.org",
+              "OPENLIMS_CSRF_TRUSTED_ORIGINS": "https://lims.example.org",
+          }
+
+          # build.py survives dirty ambient env vars and keeps ALLOWED_HOSTS = []
           os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-          os.environ.pop("SECRET_KEY", None)
-          os.environ.pop("OPENLIMS_ENCRYPTION_KEYS", None)
-          try:
-              reload_mod("openlims.settings.base")
-          except ImproperlyConfigured as exc:
-              print("OK: base.py rejected SQLite:", exc)
-          else:
-              raise AssertionError("base.py failed to reject SQLite")
+          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = f"{VALID_KEY},"
+          m_build = reload_mod("openlims.settings.build")
+          assert m_build.DEBUG is False
+          assert m_build.ALLOWED_HOSTS == []
+          assert m_build.DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql"
+          assert len(m_build.OPENLIMS_ENCRYPTION_KEYS) == 1
+          assert m_build.ACCOUNT_USER_MODEL_USERNAME_FIELD is None
+          print("OK: build.py loaded cleanly with dirty ambient env and ALLOWED_HOSTS=[]")
 
-          # 2. Missing SECRET_KEY rejected by production.py
-          os.environ["DATABASE_URL"] = "postgres://openlims:openlims@localhost:5432/openlims"
-          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = Fernet.generate_key().decode()
-          os.environ.pop("SECRET_KEY", None)
-          try:
-              reload_mod("openlims.settings.production")
-          except ImproperlyConfigured as exc:
-              print("OK: production.py rejected missing SECRET_KEY:", exc)
-          else:
-              raise AssertionError("production.py failed to reject missing SECRET_KEY")
+          # base.py checks
+          expect_ic("base.py rejected SQLite", "openlims.settings.base", {**base_pg, "DATABASE_URL": "sqlite:///:memory:"})
+          for bad_pool in ("0", "-1", "abc", "+10", "1_0"):
+              expect_ic(f"base.py rejected pool={bad_pool!r}", "openlims.settings.base", {**base_pg, "OPENLIMS_DB_POOL_MAX_SIZE": bad_pool})
+          for bad_bytes in ("0", "-5", "bad", "+1", "1_0"):
+              expect_ic(f"base.py rejected upload={bad_bytes!r}", "openlims.settings.base", {**base_pg, "OPENLIMS_MAX_UPLOAD_BYTES": bad_bytes})
+          expect_ic(
+              "base.py rejected upload > lab",
+              "openlims.settings.base",
+              {**base_pg, "OPENLIMS_MAX_UPLOAD_BYTES": "500", "OPENLIMS_MAX_LAB_STORAGE_BYTES": "100"},
+          )
 
-          # 3. Missing OPENLIMS_ENCRYPTION_KEYS rejected by production.py
-          os.environ["SECRET_KEY"] = "test-secret-key-at-least-50-chars-long-01234567890"
-          os.environ.pop("OPENLIMS_ENCRYPTION_KEYS", None)
-          try:
-              reload_mod("openlims.settings.production")
-          except ImproperlyConfigured as exc:
-              print("OK: production.py rejected missing OPENLIMS_ENCRYPTION_KEYS:", exc)
-          else:
-              raise AssertionError("production.py failed to reject missing OPENLIMS_ENCRYPTION_KEYS")
+          os.environ.update({**base_pg, "OPENLIMS_DB_POOL_MAX_SIZE": "10", "OPENLIMS_MEDIA_ROOT": "   ", "OPENLIMS_MAX_UPLOAD_BYTES": "", "OPENLIMS_MAX_LAB_STORAGE_BYTES": "  "})
+          m_base = reload_mod("openlims.settings.base")
+          assert m_base.ACCOUNT_USER_MODEL_USERNAME_FIELD is None
+          assert m_base.DATABASES["default"]["OPTIONS"]["pool"] == {"min_size": 1, "max_size": 10}
+          assert m_base.MEDIA_ROOT == "/data/media"
+          assert m_base.OPENLIMS_MAX_UPLOAD_BYTES == 26214400
+          assert m_base.OPENLIMS_MAX_LAB_STORAGE_BYTES == 10737418240
+          print("OK: base.py pool, media root fallback, upload defaults, ACCOUNT_USER_MODEL_USERNAME_FIELD=None")
 
-          # 4. Empty entry in OPENLIMS_ENCRYPTION_KEYS rejected
-          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = Fernet.generate_key().decode() + ", "
-          try:
-              reload_mod("openlims.settings.production")
-          except ImproperlyConfigured as exc:
-              print("OK: production.py rejected empty key entry:", exc)
-          else:
-              raise AssertionError("production.py failed to reject empty key entry")
+          # production.py checks
+          os.environ.pop("OPENLIMS_DB_POOL_MAX_SIZE", None)
+          expect_ic("production.py rejected missing SECRET_KEY", "openlims.settings.production", {**base_pg, "SECRET_KEY": None})
+          expect_ic("production.py rejected short SECRET_KEY", "openlims.settings.production", {**base_pg, "SECRET_KEY": "short-key"})
+          expect_ic("production.py rejected django-insecure SECRET_KEY", "openlims.settings.production", {**base_pg, "SECRET_KEY": "django-insecure-" + ("x" * 40)})
+          expect_ic("production.py rejected empty ALLOWED_HOSTS", "openlims.settings.production", {**base_pg, "OPENLIMS_ALLOWED_HOSTS": "", "ALLOWED_HOSTS": None})
+          expect_ic("production.py rejected wildcard ALLOWED_HOSTS", "openlims.settings.production", {**base_pg, "OPENLIMS_ALLOWED_HOSTS": "*"})
+          expect_ic("production.py rejected missing OPENLIMS_ENCRYPTION_KEYS", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": None})
+          expect_ic("production.py rejected empty key entry", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": f"{VALID_KEY}, "})
+          expect_ic("production.py rejected malformed Fernet key", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": "not-a-valid-fernet-key"})
+          expect_ic("production.py rejected std b64 (+/) key", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": STD_B64_KEY})
+          expect_ic("production.py rejected junk-wrapped key", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": f"!!!{VALID_KEY}###"})
+          expect_ic("production.py rejected extra padding key", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": f"{VALID_KEY}=="})
+          expect_ic("production.py rejected non-canonical pad bits", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": VALID_KEY[:-2] + "B="})
+          expect_ic("production.py rejected embedded space key", "openlims.settings.production", {**base_pg, "OPENLIMS_ENCRYPTION_KEYS": VALID_KEY[:10] + " " + VALID_KEY[10:]})
+          expect_ic("production.py rejected invalid OPENLIMS_LOG_LEVEL", "openlims.settings.production", {**base_pg, "OPENLIMS_LOG_LEVEL": "BOGUS"})
 
-          # 5. Malformed Fernet key rejected
-          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = "not-a-valid-fernet-key"
-          try:
-              reload_mod("openlims.settings.production")
-          except ImproperlyConfigured as exc:
-              print("OK: production.py rejected invalid Fernet key:", exc)
-          else:
-              raise AssertionError("production.py failed to reject invalid Fernet key")
+          os.environ.update({**base_pg, "OPENLIMS_LOG_LEVEL": "info"})
+          m_prod = reload_mod("openlims.settings.production")
+          assert m_prod.DEBUG is False
+          assert m_prod.SECURE_SSL_REDIRECT is True
+          assert m_prod.SECURE_REDIRECT_EXEMPT == [r"^healthz\Z", r"^readyz\Z"]
+          assert not any(re.search(p, "healthz\n") for p in m_prod.SECURE_REDIRECT_EXEMPT)
+          assert any(re.search(p, "healthz") for p in m_prod.SECURE_REDIRECT_EXEMPT)
+          assert m_prod.LOGGING["root"]["level"] == "INFO"
+          assert m_prod.CACHES["default"]["BACKEND"] == "django.core.cache.backends.db.DatabaseCache"
+          print("OK: production.py loaded cleanly with valid env and \\Z exempts")
 
-          # 6. Valid production settings load cleanly
-          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = Fernet.generate_key().decode()
-          os.environ["OPENLIMS_ALLOWED_HOSTS"] = "lims.example.org"
-          os.environ["OPENLIMS_CSRF_TRUSTED_ORIGINS"] = "https://lims.example.org"
-          m = reload_mod("openlims.settings.production")
-          assert m.DEBUG is False
-          assert m.SECURE_SSL_REDIRECT is True
-          assert m.SECURE_REDIRECT_EXEMPT == [r"^healthz$", r"^readyz$"]
-          assert m.CACHES["default"]["BACKEND"] == "django.core.cache.backends.db.DatabaseCache"
-          print("OK: production.py loaded cleanly with valid env")
+          # development.py & test.py whitespace SECRET_KEY fallback
+          for mod_name in ("openlims.settings.development", "openlims.settings.test"):
+              os.environ.update({**base_pg, "SECRET_KEY": "   ", "OPENLIMS_ENCRYPTION_KEYS": ""})
+              m = reload_mod(mod_name)
+              assert m.DEBUG is True
+              assert m.SECRET_KEY.strip()
+              assert len(m.OPENLIMS_ENCRYPTION_KEYS) == 1
+              print(f"OK: {mod_name} stripped whitespace SECRET_KEY and applied DEBUG=True fallback")
           PY
 
-      - name: Publish inspection report to orphan ci-logs branch
+      - name: Scrub report before artifact upload
+        id: scrub
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/ci-logs/api-inspect.txt ]; then
+            echo "has_log=false" >> "$GITHUB_OUTPUT"
+            echo "No inspection report generated; skipping scrub."
+            exit 0
+          fi
+          mkdir -p /tmp/ci-logs-scrubbed
+          python - /tmp/ci-logs/api-inspect.txt /tmp/ci-logs-scrubbed/api-inspect.txt <<'PY'
+          import base64
+          import os
+          import re
+          import sys
+          from urllib.parse import urlsplit
+
+          src, dst = sys.argv[1], sys.argv[2]
+          with open(src, "r", encoding="utf-8", errors="replace") as f:
+              text = f.read()
+
+          literals = []
+          for name in ("GITHUB_TOKEN", "SECRET_KEY", "DJANGO_SUPERUSER_PASSWORD", "FERNET_KEY"):
+              val = os.environ.get(name, "")
+              if val:
+                  literals.append(val)
+                  if val.strip() and val.strip() != val:
+                      literals.append(val.strip())
+          enc_keys = os.environ.get("OPENLIMS_ENCRYPTION_KEYS", "")
+          if enc_keys:
+              literals.append(enc_keys)
+              literals.extend(p.strip() for p in enc_keys.split(",") if p.strip())
+          gh_tok = os.environ.get("GITHUB_TOKEN", "")
+          if gh_tok:
+              literals.append(base64.b64encode(f"x-access-token:{gh_tok}".encode()).decode("ascii"))
+          db_url = os.environ.get("DATABASE_URL", "")
+          if db_url:
+              pw = urlsplit(db_url).password
+              if pw and pw != "openlims" and len(pw) >= 4:
+                  literals.append(pw)
+          for secret in sorted(set(literals), key=len, reverse=True):
+              text = text.replace(secret, "[REDACTED]")
+
+          for rx, repl in [
+              (re.compile(r"(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9_]+"), "[REDACTED]"),
+              (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
+              (re.compile(r"(?i)(authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?\S+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)(x-access-token:)[^\s@]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)(postgres(?:ql)?://[^:@/\s]+:)([^@/\s]+)(@)"), r"\1[REDACTED]\3"),
+          ]:
+              text = rx.sub(repl, text)
+
+          with open(dst, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+          echo "has_log=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload scrubbed inspection report artifact
+        if: always() && steps.scrub.outputs.has_log == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-inspect-log
+          path: /tmp/ci-logs-scrubbed/api-inspect.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-logs:
+    needs: inspect
+    if: always() && needs.inspect.outputs.has_log == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ci-logs-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download scrubbed inspection report artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: api-inspect-log
+          path: /tmp/ci-logs-in
+
+      - name: Publish scrubbed inspection report to orphan ci-logs branch
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set +e
           set -uo pipefail
-          if [ ! -f /tmp/ci-logs/api-inspect.txt ]; then
-            echo "No inspection report generated; skipping publish."
+          if [ ! -f /tmp/ci-logs-in/api-inspect.txt ]; then
+            echo "No inspection report artifact found; skipping publish."
             exit 0
           fi
-          ERR_FILE=/tmp/ci-logs-push.err
+          LOG_WORK="$(mktemp -d)"
+          ERR_FILE="$(mktemp)"
+          ASKPASS="$(mktemp)"
+          SCRUBBED_IN="$(mktemp)"
+          trap 'rm -rf "$LOG_WORK" "$ERR_FILE" "$ASKPASS" "$SCRUBBED_IN" /tmp/ci-logs-in' EXIT
+
+          scrub_file() {
+            python - "$1" "$2" <<'PY'
+          import base64
+          import os
+          import re
+          import sys
+          from urllib.parse import urlsplit
+
+          src, dst = sys.argv[1], sys.argv[2]
+          with open(src, "r", encoding="utf-8", errors="replace") as f:
+              text = f.read()
+
+          literals = []
+          for name in ("GITHUB_TOKEN", "SECRET_KEY", "DJANGO_SUPERUSER_PASSWORD", "FERNET_KEY"):
+              val = os.environ.get(name, "")
+              if val:
+                  literals.append(val)
+          gh_tok = os.environ.get("GITHUB_TOKEN", "")
+          if gh_tok:
+              literals.append(base64.b64encode(f"x-access-token:{gh_tok}".encode()).decode("ascii"))
+          db_url = os.environ.get("DATABASE_URL", "")
+          if db_url:
+              pw = urlsplit(db_url).password
+              if pw and pw != "openlims" and len(pw) >= 4:
+                  literals.append(pw)
+          for secret in sorted(set(literals), key=len, reverse=True):
+              text = text.replace(secret, "[REDACTED]")
+
+          for rx, repl in [
+              (re.compile(r"(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9_]+"), "[REDACTED]"),
+              (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
+              (re.compile(r"(?i)(authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?\S+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)(x-access-token:)[^\s@]+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)(postgres(?:ql)?://[^:@/\s]+:)([^@/\s]+)(@)"), r"\1[REDACTED]\3"),
+          ]:
+              text = rx.sub(repl, text)
+
+          with open(dst, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+          }
+
+          scrub_file /tmp/ci-logs-in/api-inspect.txt "$SCRUBBED_IN"
+
+          chmod 700 "$ASKPASS"
+          cat >"$ASKPASS" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "x-access-token" ;;
+            *) printf '%s\n' "${GITHUB_TOKEN}" ;;
+          esac
+          SH
+
           {
             set -e
-            rm -rf /tmp/ci-logs-work
-            mkdir -p /tmp/ci-logs-work
-            git -C /tmp/ci-logs-work init -b ci-logs
-            git -C /tmp/ci-logs-work config user.name "github-actions[bot]"
-            git -C /tmp/ci-logs-work config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git -C /tmp/ci-logs-work remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-            EXISTING_HEADER="$(git config --local --get http.https://github.com/.extraheader || true)"
-            if [ -n "$EXISTING_HEADER" ]; then
-              git -C /tmp/ci-logs-work config --local http.https://github.com/.extraheader "$EXISTING_HEADER"
-            else
-              git -C /tmp/ci-logs-work remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-            fi
-            if git -C /tmp/ci-logs-work fetch --depth=1 origin ci-logs; then
-              git -C /tmp/ci-logs-work reset --hard FETCH_HEAD
-            fi
-            mkdir -p /tmp/ci-logs-work/api-inspect
-            cp /tmp/ci-logs/api-inspect.txt /tmp/ci-logs-work/api-inspect/latest.txt
-            cp /tmp/ci-logs/api-inspect.txt "/tmp/ci-logs-work/api-inspect/run-${GITHUB_RUN_ID}.txt"
-            git -C /tmp/ci-logs-work add api-inspect/latest.txt "api-inspect/run-${GITHUB_RUN_ID}.txt"
-            git -C /tmp/ci-logs-work commit -m "ci(logs): store api-inspect output for run ${GITHUB_RUN_ID} [skip ci]"
-            git -C /tmp/ci-logs-work push origin HEAD:refs/heads/ci-logs
+            git -C "$LOG_WORK" init -b ci-logs
+            git -C "$LOG_WORK" config user.name "github-actions[bot]"
+            git -C "$LOG_WORK" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$LOG_WORK" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+            PUSHED=0
+            for attempt in 1 2 3; do
+              if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$LOG_WORK" -c credential.helper= fetch --depth=1 origin ci-logs; then
+                git -C "$LOG_WORK" reset --hard FETCH_HEAD
+              fi
+              mkdir -p "$LOG_WORK/api-inspect"
+              cp "$SCRUBBED_IN" "$LOG_WORK/api-inspect/latest.txt"
+              cp "$SCRUBBED_IN" "$LOG_WORK/api-inspect/run-${GITHUB_RUN_ID}.txt"
+              git -C "$LOG_WORK" add api-inspect/latest.txt "api-inspect/run-${GITHUB_RUN_ID}.txt"
+              if git -C "$LOG_WORK" diff --cached --quiet; then
+                echo "ci-logs already up to date; nothing to commit."
+                PUSHED=1
+                break
+              fi
+              git -C "$LOG_WORK" commit -m "ci(logs): store api-inspect output for run ${GITHUB_RUN_ID} [skip ci]"
+              if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$LOG_WORK" -c credential.helper= push origin HEAD:refs/heads/ci-logs; then
+                PUSHED=1
+                break
+              fi
+              echo "ci-logs push conflict on attempt ${attempt}; retrying..." >&2
+              sleep 2
+            done
+            test "$PUSHED" -eq 1
           } 2>&1 | tee "$ERR_FILE"
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ]; then
-            MSG="$(tail -n 10 "$ERR_FILE" | sed "s|${GITHUB_TOKEN}|[REDACTED]|g" | tr '\n' ' ')"
+            ERR_SCRUB="$(mktemp)"
+            scrub_file "$ERR_FILE" "$ERR_SCRUB"
+            MSG="$(tail -n 10 "$ERR_SCRUB" | tr '\n' ' ')"
+            rm -f "$ERR_SCRUB"
             echo "::error::ci-logs publish failed (exit ${RC}): ${MSG}"
             exit "$RC"
           fi
