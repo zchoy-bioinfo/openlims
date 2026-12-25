@@ -29,7 +29,9 @@ jobs:
 
       - name: Inspect installed package versions and framework APIs
         run: |
-          python - <<'PY'
+          set -euo pipefail
+          mkdir -p /tmp/ci-logs
+          python - <<'PY' 2>&1 | tee /tmp/ci-logs/api-inspect.txt
           import importlib
           import importlib.metadata as md
           import inspect
@@ -209,11 +211,15 @@ jobs:
 
       - name: Verify openlims.settings.build imports cleanly
         run: |
-          python -c "import importlib, os; os.environ['DJANGO_SETTINGS_MODULE']='openlims.settings.build'; m = importlib.import_module('openlims.settings.build'); assert m.DEBUG is False; assert m.DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'; assert len(m.OPENLIMS_ENCRYPTION_KEYS) == 1; print('build settings module OK')"
+          set -euo pipefail
+          python -c "import importlib, os; os.environ['DJANGO_SETTINGS_MODULE']='openlims.settings.build'; m = importlib.import_module('openlims.settings.build'); assert m.DEBUG is False; assert m.DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'; assert len(m.OPENLIMS_ENCRYPTION_KEYS) == 1; print('build settings module OK')" 2>&1 | tee -a /tmp/ci-logs/api-inspect.txt
 
       - name: Verify production settings reject missing secrets and non-PostgreSQL DB
         run: |
-          python - <<'PY'
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/api-inspect.txt
+          echo "=== SETTINGS VALIDATION CHECKS ===" | tee -a /tmp/ci-logs/api-inspect.txt
+          python - <<'PY' 2>&1 | tee -a /tmp/ci-logs/api-inspect.txt
           import importlib
           import os
           import sys
@@ -223,7 +229,7 @@ jobs:
 
           def reload_mod(name):
               for k in list(sys.modules):
-                  if k == name or k.startswith(name + "."):
+                  if k == "openlims.settings" or k.startswith("openlims.settings."):
                       del sys.modules[k]
               return importlib.import_module(name)
 
@@ -288,3 +294,32 @@ jobs:
           assert m.CACHES["default"]["BACKEND"] == "django.core.cache.backends.db.DatabaseCache"
           print("OK: production.py loaded cleanly with valid env")
           PY
+
+      - name: Publish inspection report to orphan ci-logs branch
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/ci-logs/api-inspect.txt ]; then
+            echo "No inspection report generated; skipping publish."
+            exit 0
+          fi
+          rm -rf /tmp/ci-logs-work
+          mkdir -p /tmp/ci-logs-work
+          git -C /tmp/ci-logs-work init
+          git -C /tmp/ci-logs-work config user.name "github-actions[bot]"
+          git -C /tmp/ci-logs-work config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/ci-logs-work remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          if git -C /tmp/ci-logs-work -c "http.https://github.com/.extraheader=${AUTH_HEADER}" fetch --depth=1 origin ci-logs; then
+            git -C /tmp/ci-logs-work checkout -B ci-logs FETCH_HEAD
+          else
+            git -C /tmp/ci-logs-work checkout --orphan ci-logs
+          fi
+          mkdir -p /tmp/ci-logs-work/api-inspect
+          cp /tmp/ci-logs/api-inspect.txt /tmp/ci-logs-work/api-inspect/latest.txt
+          cp /tmp/ci-logs/api-inspect.txt "/tmp/ci-logs-work/api-inspect/run-${GITHUB_RUN_ID}.txt"
+          git -C /tmp/ci-logs-work add api-inspect/latest.txt "api-inspect/run-${GITHUB_RUN_ID}.txt"
+          git -C /tmp/ci-logs-work commit -m "ci(logs): store api-inspect output for run ${GITHUB_RUN_ID} [skip ci]"
+          git -C /tmp/ci-logs-work -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin ci-logs

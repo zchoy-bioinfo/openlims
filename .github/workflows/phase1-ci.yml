@@ -15,7 +15,7 @@ on:
           - full
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   ci:
@@ -53,38 +53,61 @@ jobs:
 
       - name: Install OpenLIMS dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          set -euo pipefail
+          mkdir -p /tmp/ci-logs
+          {
+            echo "=== PHASE 1 CI RUN ${GITHUB_RUN_ID} (scope=${{ inputs.scope || 'full' }}, sha=${GITHUB_SHA}) ==="
+            python -m pip install --upgrade pip
+            pip install -e ".[dev]"
+          } 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run Ruff lint check
-        run: ruff check .
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== RUFF CHECK ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          ruff check . 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run Django system check
-        run: python manage.py check
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== DJANGO CHECK ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          python manage.py check 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Verify no missing migrations
-        run: python manage.py makemigrations --check --dry-run
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== MAKEMIGRATIONS CHECK ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          python manage.py makemigrations --check --dry-run 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Bootstrap PostgreSQL database
-        run: python manage.py bootstrap_db
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== BOOTSTRAP DB (RUN 1) ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          python manage.py bootstrap_db 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run pytest suite (scope=${{ inputs.scope || 'full' }})
         env:
           CI_SCOPE: ${{ inputs.scope || 'full' }}
         run: |
           set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== PYTEST (scope=$CI_SCOPE) ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           case "$CI_SCOPE" in
             m2)
-              pytest -v --tb=short tests/test_health_and_bootstrap.py
+              pytest -v --tb=short tests/test_health_and_bootstrap.py 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
               ;;
             m3)
-              pytest -v --tb=short tests/test_accounts.py tests/test_roles_rbac.py
+              pytest -v --tb=short tests/test_accounts.py tests/test_roles_rbac.py 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
               ;;
             m4)
-              pytest -v --tb=short tests/test_audit.py
+              pytest -v --tb=short tests/test_audit.py 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
               ;;
             full)
-              pytest -v --tb=short tests/ --ignore=tests/e2e
+              pytest -v --tb=short tests/ --ignore=tests/e2e 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
               ;;
             *)
               echo "Unsupported scope: $CI_SCOPE" >&2
@@ -94,12 +117,18 @@ jobs:
 
       - name: Verify bootstrap_db idempotency
         if: ${{ (inputs.scope || 'full') == 'full' }}
-        run: python manage.py bootstrap_db
+        run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== BOOTSTRAP DB (RUN 2 - IDEMPOTENCY) ===" | tee -a /tmp/ci-logs/phase1-ci.txt
+          python manage.py bootstrap_db 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run Django deployment checks (production settings)
         if: ${{ (inputs.scope || 'full') == 'full' }}
         run: |
           set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== CHECK --DEPLOY ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           FERNET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
           DJANGO_SETTINGS_MODULE=openlims.settings.production \
             SECRET_KEY="ci-deploy-check-secret-key-at-least-50-chars-long-0123456789" \
@@ -107,33 +136,70 @@ jobs:
             DATABASE_URL="postgres://openlims:openlims@localhost:5432/openlims" \
             OPENLIMS_ALLOWED_HOSTS="lims.example.org" \
             OPENLIMS_CSRF_TRUSTED_ORIGINS="https://lims.example.org" \
-            python manage.py check --deploy
+            python manage.py check --deploy 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Verify build-time collectstatic
         if: ${{ (inputs.scope || 'full') == 'full' }}
         run: |
+          set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== COLLECTSTATIC (BUILD SETTINGS) ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           DJANGO_SETTINGS_MODULE=openlims.settings.build \
-            python manage.py collectstatic --noinput --clear
+            python manage.py collectstatic --noinput --clear 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Verify Tailwind CSS v3.4.17 rebuild matches committed artifact
         if: ${{ (inputs.scope || 'full') == 'full' }}
         run: |
           set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== TAILWIND DIFF CHECK ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           curl -fsSL \
             https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64 \
             -o /tmp/tailwindcss
           chmod +x /tmp/tailwindcss
           /tmp/tailwindcss -i static/css/input.css -o /tmp/tailwind.check.css --minify
-          diff -u static/css/tailwind.css /tmp/tailwind.check.css
+          diff -u static/css/tailwind.css /tmp/tailwind.check.css 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "Tailwind CSS matches committed artifact." | tee -a /tmp/ci-logs/phase1-ci.txt
 
       - name: Run Playwright E2E suite (if present)
         if: ${{ (inputs.scope || 'full') == 'full' }}
         run: |
           set -euo pipefail
+          echo "" | tee -a /tmp/ci-logs/phase1-ci.txt
+          echo "=== PLAYWRIGHT E2E ===" | tee -a /tmp/ci-logs/phase1-ci.txt
           if [ -d tests/e2e ]; then
-            pip install playwright pytest-playwright
-            python -m playwright install --with-deps chromium
-            pytest -v --tb=short tests/e2e
+            pip install playwright pytest-playwright 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
+            python -m playwright install --with-deps chromium 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
+            pytest -v --tb=short tests/e2e 2>&1 | tee -a /tmp/ci-logs/phase1-ci.txt
           else
-            echo "tests/e2e directory not present yet; skipping E2E step."
+            echo "tests/e2e directory not present yet; skipping E2E step." | tee -a /tmp/ci-logs/phase1-ci.txt
           fi
+
+      - name: Publish CI log to orphan ci-logs branch
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/ci-logs/phase1-ci.txt ]; then
+            echo "No CI log generated; skipping publish."
+            exit 0
+          fi
+          rm -rf /tmp/ci-logs-work
+          mkdir -p /tmp/ci-logs-work
+          git -C /tmp/ci-logs-work init
+          git -C /tmp/ci-logs-work config user.name "github-actions[bot]"
+          git -C /tmp/ci-logs-work config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/ci-logs-work remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          if git -C /tmp/ci-logs-work -c "http.https://github.com/.extraheader=${AUTH_HEADER}" fetch --depth=1 origin ci-logs; then
+            git -C /tmp/ci-logs-work checkout -B ci-logs FETCH_HEAD
+          else
+            git -C /tmp/ci-logs-work checkout --orphan ci-logs
+          fi
+          mkdir -p /tmp/ci-logs-work/phase1-ci
+          cp /tmp/ci-logs/phase1-ci.txt /tmp/ci-logs-work/phase1-ci/latest.txt
+          cp /tmp/ci-logs/phase1-ci.txt "/tmp/ci-logs-work/phase1-ci/run-${GITHUB_RUN_ID}.txt"
+          git -C /tmp/ci-logs-work add phase1-ci/latest.txt "phase1-ci/run-${GITHUB_RUN_ID}.txt"
+          git -C /tmp/ci-logs-work commit -m "ci(logs): store phase1-ci output for run ${GITHUB_RUN_ID} [skip ci]"
+          git -C /tmp/ci-logs-work -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin ci-logs
