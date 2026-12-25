@@ -348,9 +348,9 @@ def validate_and_hash_upload(
                     code="unrecognized_content",
                 )
             detected_mime = kind.mime
-            if detected_mime == "application/zip" and ext in _OOXML_SENTINELS:
-                detected_mime = _inspect_ooxml_zip(uploaded_file, ext)
             expected_mimes = _BINARY_EXT_EXPECTED_MIMES.get(ext, frozenset())
+            if ext in _OOXML_SENTINELS and detected_mime in ({"application/zip"} | expected_mimes):
+                detected_mime = _inspect_ooxml_zip(uploaded_file, ext)
             if detected_mime is None or detected_mime not in expected_mimes:
                 raise ValidationError(
                     f"Detected MIME type {kind.mime!r} does not match extension {ext!r}.",
