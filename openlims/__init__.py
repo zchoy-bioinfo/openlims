@@ -1,0 +1,1 @@
+"""OpenLIMS Django project package."""

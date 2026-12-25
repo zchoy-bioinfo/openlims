@@ -1,0 +1,139 @@
+name: Phase 1 CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Test scope to execute
+        required: false
+        default: full
+        type: choice
+        options:
+          - m2
+          - m3
+          - m4
+          - full
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: openlims
+          POSTGRES_USER: openlims
+          POSTGRES_PASSWORD: openlims
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U openlims -d openlims"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DJANGO_SETTINGS_MODULE: openlims.settings.test
+      DATABASE_URL: postgres://openlims:openlims@localhost:5432/openlims
+      DJANGO_SUPERUSER_EMAIL: admin@example.org
+      DJANGO_SUPERUSER_PASSWORD: ci-test-admin-password-change-me
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install OpenLIMS dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run Ruff lint check
+        run: ruff check .
+
+      - name: Run Django system check
+        run: python manage.py check
+
+      - name: Verify no missing migrations
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Bootstrap PostgreSQL database
+        run: python manage.py bootstrap_db
+
+      - name: Run pytest suite (scope=${{ inputs.scope || 'full' }})
+        env:
+          CI_SCOPE: ${{ inputs.scope || 'full' }}
+        run: |
+          set -euo pipefail
+          case "$CI_SCOPE" in
+            m2)
+              pytest -v --tb=short tests/test_health_and_bootstrap.py
+              ;;
+            m3)
+              pytest -v --tb=short tests/test_accounts.py tests/test_roles_rbac.py
+              ;;
+            m4)
+              pytest -v --tb=short tests/test_audit.py
+              ;;
+            full)
+              pytest -v --tb=short tests/ --ignore=tests/e2e
+              ;;
+            *)
+              echo "Unsupported scope: $CI_SCOPE" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Verify bootstrap_db idempotency
+        if: ${{ (inputs.scope || 'full') == 'full' }}
+        run: python manage.py bootstrap_db
+
+      - name: Run Django deployment checks (production settings)
+        if: ${{ (inputs.scope || 'full') == 'full' }}
+        run: |
+          set -euo pipefail
+          FERNET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          DJANGO_SETTINGS_MODULE=openlims.settings.production \
+            SECRET_KEY="ci-deploy-check-secret-key-at-least-50-chars-long-0123456789" \
+            OPENLIMS_ENCRYPTION_KEYS="$FERNET_KEY" \
+            DATABASE_URL="postgres://openlims:openlims@localhost:5432/openlims" \
+            OPENLIMS_ALLOWED_HOSTS="lims.example.org" \
+            OPENLIMS_CSRF_TRUSTED_ORIGINS="https://lims.example.org" \
+            python manage.py check --deploy
+
+      - name: Verify build-time collectstatic
+        if: ${{ (inputs.scope || 'full') == 'full' }}
+        run: |
+          DJANGO_SETTINGS_MODULE=openlims.settings.build \
+            python manage.py collectstatic --noinput --clear
+
+      - name: Verify Tailwind CSS v3.4.17 rebuild matches committed artifact
+        if: ${{ (inputs.scope || 'full') == 'full' }}
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64 \
+            -o /tmp/tailwindcss
+          chmod +x /tmp/tailwindcss
+          /tmp/tailwindcss -i static/css/input.css -o /tmp/tailwind.check.css --minify
+          diff -u static/css/tailwind.css /tmp/tailwind.check.css
+
+      - name: Run Playwright E2E suite (if present)
+        if: ${{ (inputs.scope || 'full') == 'full' }}
+        run: |
+          set -euo pipefail
+          if [ -d tests/e2e ]; then
+            pip install playwright pytest-playwright
+            python -m playwright install --with-deps chromium
+            pytest -v --tb=short tests/e2e
+          else
+            echo "tests/e2e directory not present yet; skipping E2E step."
+          fi

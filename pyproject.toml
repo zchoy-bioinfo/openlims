@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openlims"
+version = "0.1.0"
+description = "Self-hosted, modular Research LIMS, ELN, and bioinformatics pipeline workbench"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "django>=5.1,<6.0",
+    "djangorestframework>=3.15",
+    "drf-spectacular>=0.27",
+    "drf-spectacular-sidecar>=2024.7",
+    "django-filter>=24.3",
+    "django-allauth[socialaccount,mfa]>=65.0",
+    "dj-database-url>=2.2",
+    "django-csp>=4.0",
+    "psycopg[binary]>=3.2",
+    "filetype>=1.2",
+    "cryptography>=43.0",
+    "argon2-cffi>=23.1",
+    "whitenoise>=6.7",
+    "django-storages[google]>=1.14",
+    "gunicorn>=23.0",
+    "uvicorn>=0.32",
+    "uvicorn-worker>=0.2",
+    "starlette>=0.40",
+    "httpx>=0.27",
+    "jsonschema>=4.23",
+    "markdown>=3.7",
+    "nh3>=0.2.18",
+    "packaging>=24.1",
+    "mcp>=1.23,<2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-django>=4.9",
+    "pytest-asyncio>=0.24",
+    "factory-boy>=3.3",
+    "ruff>=0.7",
+]
+
+[tool.setuptools.packages.find]
+include = ["openlims*", "apps*"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "openlims.settings.test"
+python_files = ["tests/test_*.py"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["openlims", "apps"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]

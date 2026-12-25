@@ -1,0 +1,70 @@
+name: Sync Pinned Static Assets
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Build Tailwind CSS v3.4.17 and download pinned vendor JS
+        run: |
+          set -euo pipefail
+          mkdir -p static/css static/vendor
+
+          echo "Downloading tailwindcss-linux-x64 v3.4.17..."
+          curl -fsSL \
+            https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64 \
+            -o /tmp/tailwindcss
+          chmod +x /tmp/tailwindcss
+          /tmp/tailwindcss --help | head -n 2
+          /tmp/tailwindcss -i static/css/input.css -o static/css/tailwind.css --minify
+
+          echo "Downloading htmx.min.js v2.0.3..."
+          if ! curl -fsSL https://unpkg.com/htmx.org@2.0.3/dist/htmx.min.js -o static/vendor/htmx.min.js; then
+            echo "unpkg failed; falling back to raw.githubusercontent.com..."
+            curl -fsSL https://raw.githubusercontent.com/bigskysoftware/htmx/v2.0.3/dist/htmx.min.js -o static/vendor/htmx.min.js
+          fi
+
+          echo "Downloading alpine-csp.min.js v3.14.8..."
+          if ! curl -fsSL https://cdn.jsdelivr.net/npm/@alpinejs/csp@3.14.8/dist/cdn.min.js -o static/vendor/alpine-csp.min.js; then
+            echo "jsdelivr failed; falling back to unpkg..."
+            curl -fsSL https://unpkg.com/@alpinejs/csp@3.14.8/dist/cdn.min.js -o static/vendor/alpine-csp.min.js
+          fi
+
+          for f in static/css/tailwind.css static/vendor/htmx.min.js static/vendor/alpine-csp.min.js; do
+            test -s "$f"
+          done
+
+          echo "=== ASSET SIZES & SHA-256 ==="
+          wc -c static/css/tailwind.css static/vendor/htmx.min.js static/vendor/alpine-csp.min.js
+          sha256sum static/css/tailwind.css static/vendor/htmx.min.js static/vendor/alpine-csp.min.js
+
+          # Sanity check that downloaded JS files are not HTML error pages.
+          for f in static/vendor/htmx.min.js static/vendor/alpine-csp.min.js; do
+            if head -c 100 "$f" | grep -qiE '^\s*<!doctype html|^\s*<html'; then
+              echo "ERROR: $f looks like an HTML document instead of JavaScript" >&2
+              exit 1
+            fi
+          done
+
+      - name: Commit synced static assets if changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add static/css/tailwind.css static/vendor/htmx.min.js static/vendor/alpine-csp.min.js
+          if git diff --cached --quiet; then
+            echo "Static assets are already up to date; nothing to commit."
+            exit 0
+          fi
+          git commit -m "chore(static): sync pinned vendor assets and compiled tailwind [skip ci]"
+          git push origin "HEAD:${{ github.ref_name }}"

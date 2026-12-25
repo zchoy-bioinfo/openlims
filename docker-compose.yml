@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-openlims}
+      POSTGRES_USER: ${POSTGRES_USER:-openlims}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openlims}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - openlims_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openlims} -d ${POSTGRES_DB:-openlims}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  openlims_pgdata:

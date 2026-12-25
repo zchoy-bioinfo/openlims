@@ -1,0 +1,290 @@
+name: API Inspect (Phase 1)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install OpenLIMS dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run Ruff lint check
+        run: ruff check .
+
+      - name: Inspect installed package versions and framework APIs
+        run: |
+          python - <<'PY'
+          import importlib
+          import importlib.metadata as md
+          import inspect
+          import os
+          import sys
+
+          print("=== PYTHON ===")
+          print(sys.version)
+
+          print("\n=== PACKAGE VERSIONS ===")
+          packages = [
+              "django",
+              "djangorestframework",
+              "drf-spectacular",
+              "drf-spectacular-sidecar",
+              "django-filter",
+              "django-allauth",
+              "dj-database-url",
+              "django-csp",
+              "psycopg",
+              "psycopg-binary",
+              "psycopg-pool",
+              "argon2-cffi",
+              "whitenoise",
+              "django-storages",
+              "filetype",
+              "cryptography",
+              "gunicorn",
+              "uvicorn",
+              "uvicorn-worker",
+              "starlette",
+              "httpx",
+              "jsonschema",
+              "markdown",
+              "nh3",
+              "packaging",
+              "mcp",
+              "fido2",
+              "pytest",
+              "pytest-django",
+              "pytest-asyncio",
+              "factory-boy",
+              "ruff",
+          ]
+          for pkg in packages:
+              try:
+                  print(f"{pkg}=={md.version(pkg)}")
+              except md.PackageNotFoundError:
+                  print(f"{pkg}==NOT_INSTALLED")
+
+          print("\n=== PSYCOPG_POOL IMPORT CHECK ===")
+          try:
+              import psycopg_pool
+              print("psycopg_pool importable:", psycopg_pool.__version__)
+          except Exception as exc:
+              print(f"psycopg_pool import failed: {type(exc).__name__}: {exc}")
+
+          # Configure minimal settings for read-only Django/allauth/csp introspection.
+          def dump_source(label, fn):
+              print(f"\n=== SOURCE: {label} ===")
+              try:
+                  obj = fn()
+                  print(f"FILE: {inspect.getsourcefile(obj)}")
+                  print(inspect.getsource(obj))
+              except Exception as exc:
+                  print(f"ERROR inspecting {label}: {type(exc).__name__}: {exc}")
+
+          def dump_info(label, fn):
+              print(f"\n=== INFO: {label} ===")
+              try:
+                  print(fn())
+              except Exception as exc:
+                  print(f"ERROR inspecting {label}: {type(exc).__name__}: {exc}")
+
+          # Check pure-Python module imports / source without requiring apps.* to exist yet.
+          from django.conf import settings as dj_settings
+          if not dj_settings.configured:
+              dj_settings.configure(
+                  SECRET_KEY="inspect-only-key",
+                  INSTALLED_APPS=[
+                      "django.contrib.auth",
+                      "django.contrib.contenttypes",
+                      "django.contrib.sessions",
+                      "django.contrib.messages",
+                      "allauth",
+                      "allauth.account",
+                      "allauth.socialaccount",
+                      "allauth.socialaccount.providers.openid_connect",
+                      "allauth.mfa",
+                  ],
+                  DATABASES={
+                      "default": {
+                          "ENGINE": "django.db.backends.postgresql",
+                          "NAME": "openlims",
+                      }
+                  },
+                  MIDDLEWARE=[
+                      "django.contrib.sessions.middleware.SessionMiddleware",
+                      "django.contrib.auth.middleware.AuthenticationMiddleware",
+                      "allauth.account.middleware.AccountMiddleware",
+                  ],
+                  TEMPLATES=[
+                      {
+                          "BACKEND": "django.template.backends.django.DjangoTemplates",
+                          "APP_DIRS": True,
+                      }
+                  ],
+                  ACCOUNT_LOGIN_METHODS={"email"},
+                  ACCOUNT_SIGNUP_FIELDS=["email*"],
+                  MFA_SUPPORTED_TYPES=["totp", "recovery_codes", "webauthn"],
+                  DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
+              )
+          import django
+          import django.db.models
+          django.setup()
+
+          dump_info("CheckConstraint.__init__", lambda: str(inspect.signature(django.db.models.CheckConstraint.__init__)))
+          dump_source("allauth.mfa.totp.internal.auth.TOTP", lambda: importlib.import_module("allauth.mfa.totp.internal.auth").TOTP)
+          dump_source("allauth.account.reauthentication.did_recently_authenticate", lambda: importlib.import_module("allauth.account.reauthentication").did_recently_authenticate)
+          dump_source("DefaultSocialAccountAdapter.list_apps", lambda: importlib.import_module("allauth.socialaccount.adapter").DefaultSocialAccountAdapter.list_apps)
+          dump_source("DefaultSocialAccountAdapter.is_open_for_signup", lambda: importlib.import_module("allauth.socialaccount.adapter").DefaultSocialAccountAdapter.is_open_for_signup)
+          dump_source("allauth.mfa.utils", lambda: importlib.import_module("allauth.mfa.utils"))
+          dump_source("allauth.mfa.models.Authenticator", lambda: importlib.import_module("allauth.mfa.models").Authenticator)
+
+          def inspect_socialapp():
+              from allauth.socialaccount.models import SocialApp
+              return "\n".join(
+                  f"{f.name}: {f.__class__.__name__} (null={getattr(f, 'null', None)}, blank={getattr(f, 'blank', None)}, max_length={getattr(f, 'max_length', None)})"
+                  for f in SocialApp._meta.get_fields()
+              )
+          dump_info("SocialApp fields", inspect_socialapp)
+
+          def inspect_allauth_sites():
+              import allauth
+              import django.apps
+              from allauth.account import app_settings as acc_settings
+              from allauth.socialaccount import app_settings as sa_settings
+              from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+              lines = [
+                  f"allauth.__version__={allauth.__version__}",
+                  f"django.contrib.sites installed={django.apps.apps.is_installed('django.contrib.sites')}",
+                  f"acc.LOGIN_METHODS={getattr(acc_settings, 'LOGIN_METHODS', 'MISSING')}",
+                  f"acc.SIGNUP_FIELDS={getattr(acc_settings, 'SIGNUP_FIELDS', 'MISSING')}",
+                  f"acc.USER_MODEL_USERNAME_FIELD={getattr(acc_settings, 'USER_MODEL_USERNAME_FIELD', 'MISSING')}",
+                  f"acc.EMAIL_VERIFICATION={getattr(acc_settings, 'EMAIL_VERIFICATION', 'MISSING')}",
+                  f"sa.APPS={getattr(sa_settings, 'APPS', 'MISSING')}",
+                  f"sa.PROVIDERS={getattr(sa_settings, 'PROVIDERS', 'MISSING')}",
+                  f"SocialApp M2M sites field present={any(f.name == 'sites' for f in importlib.import_module('allauth.socialaccount.models').SocialApp._meta.get_fields())}",
+                  f"DefaultSocialAccountAdapter methods={[m for m in dir(DefaultSocialAccountAdapter) if not m.startswith('_')]}",
+              ]
+              return "\n".join(lines)
+          dump_info("allauth settings & sites requirement", inspect_allauth_sites)
+
+          def inspect_urls(modname):
+              mod = importlib.import_module(modname)
+              return "\n".join(repr(p) for p in mod.urlpatterns)
+          dump_info("allauth.urls.urlpatterns", lambda: inspect_urls("allauth.urls"))
+          dump_info("allauth.account.urls.urlpatterns", lambda: inspect_urls("allauth.account.urls"))
+          dump_info("allauth.mfa.urls.urlpatterns", lambda: inspect_urls("allauth.mfa.urls"))
+          dump_info("allauth.mfa.base.urls.urlpatterns", lambda: inspect_urls("allauth.mfa.base.urls"))
+          dump_info("allauth.mfa.totp.urls.urlpatterns", lambda: inspect_urls("allauth.mfa.totp.urls"))
+          dump_info("allauth.mfa.webauthn.urls.urlpatterns", lambda: inspect_urls("allauth.mfa.webauthn.urls"))
+
+          dump_info("LoginView.template_name", lambda: importlib.import_module("allauth.account.views").LoginView.template_name)
+          dump_info("MFA base.views.IndexView", lambda: f"{importlib.import_module('allauth.mfa.base.views').IndexView} template={importlib.import_module('allauth.mfa.base.views').IndexView.template_name}")
+          dump_source("allauth.mfa.base.views.IndexView", lambda: importlib.import_module("allauth.mfa.base.views").IndexView)
+          dump_source("allauth.account.middleware.AccountMiddleware", lambda: importlib.import_module("allauth.account.middleware").AccountMiddleware)
+          dump_source("csp.middleware.CSPMiddleware", lambda: importlib.import_module("csp.middleware").CSPMiddleware)
+          dump_info("allauth.account.app_settings source check", lambda: inspect.getsourcefile(importlib.import_module("allauth.account.app_settings")))
+          dump_source("allauth.account.adapter.DefaultAccountAdapter.is_open_for_signup", lambda: importlib.import_module("allauth.account.adapter").DefaultAccountAdapter.is_open_for_signup)
+          dump_info("allauth.socialaccount.providers.openid_connect", lambda: inspect.getsourcefile(importlib.import_module("allauth.socialaccount.providers.openid_connect.provider")))
+          dump_info("allauth.socialaccount.models.SocialAccount fields", lambda: "\n".join(f"{f.name}: {f.__class__.__name__}" for f in importlib.import_module("allauth.socialaccount.models").SocialAccount._meta.get_fields()))
+          dump_info("allauth.mfa.app_settings", lambda: [a for a in dir(importlib.import_module("allauth.mfa.app_settings")) if a.isupper()])
+          dump_info("allauth.mfa.models.Authenticator.Type", lambda: list(importlib.import_module("allauth.mfa.models").Authenticator.Type))
+          dump_info("django.allauth site check in list_apps", lambda: inspect.getsource(importlib.import_module("allauth.socialaccount.models").SocialAppManager))
+          PY
+
+      - name: Verify openlims.settings.build imports cleanly
+        run: |
+          python -c "import importlib, os; os.environ['DJANGO_SETTINGS_MODULE']='openlims.settings.build'; m = importlib.import_module('openlims.settings.build'); assert m.DEBUG is False; assert m.DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'; assert len(m.OPENLIMS_ENCRYPTION_KEYS) == 1; print('build settings module OK')"
+
+      - name: Verify production settings reject missing secrets and non-PostgreSQL DB
+        run: |
+          python - <<'PY'
+          import importlib
+          import os
+          import sys
+
+          from cryptography.fernet import Fernet
+          from django.core.exceptions import ImproperlyConfigured
+
+          def reload_mod(name):
+              for k in list(sys.modules):
+                  if k == name or k.startswith(name + "."):
+                      del sys.modules[k]
+              return importlib.import_module(name)
+
+          # 1. SQLite rejected by base.py
+          os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+          os.environ.pop("SECRET_KEY", None)
+          os.environ.pop("OPENLIMS_ENCRYPTION_KEYS", None)
+          try:
+              reload_mod("openlims.settings.base")
+          except ImproperlyConfigured as exc:
+              print("OK: base.py rejected SQLite:", exc)
+          else:
+              raise AssertionError("base.py failed to reject SQLite")
+
+          # 2. Missing SECRET_KEY rejected by production.py
+          os.environ["DATABASE_URL"] = "postgres://openlims:openlims@localhost:5432/openlims"
+          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = Fernet.generate_key().decode()
+          os.environ.pop("SECRET_KEY", None)
+          try:
+              reload_mod("openlims.settings.production")
+          except ImproperlyConfigured as exc:
+              print("OK: production.py rejected missing SECRET_KEY:", exc)
+          else:
+              raise AssertionError("production.py failed to reject missing SECRET_KEY")
+
+          # 3. Missing OPENLIMS_ENCRYPTION_KEYS rejected by production.py
+          os.environ["SECRET_KEY"] = "test-secret-key-at-least-50-chars-long-01234567890"
+          os.environ.pop("OPENLIMS_ENCRYPTION_KEYS", None)
+          try:
+              reload_mod("openlims.settings.production")
+          except ImproperlyConfigured as exc:
+              print("OK: production.py rejected missing OPENLIMS_ENCRYPTION_KEYS:", exc)
+          else:
+              raise AssertionError("production.py failed to reject missing OPENLIMS_ENCRYPTION_KEYS")
+
+          # 4. Empty entry in OPENLIMS_ENCRYPTION_KEYS rejected
+          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = Fernet.generate_key().decode() + ", "
+          try:
+              reload_mod("openlims.settings.production")
+          except ImproperlyConfigured as exc:
+              print("OK: production.py rejected empty key entry:", exc)
+          else:
+              raise AssertionError("production.py failed to reject empty key entry")
+
+          # 5. Malformed Fernet key rejected
+          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = "not-a-valid-fernet-key"
+          try:
+              reload_mod("openlims.settings.production")
+          except ImproperlyConfigured as exc:
+              print("OK: production.py rejected invalid Fernet key:", exc)
+          else:
+              raise AssertionError("production.py failed to reject invalid Fernet key")
+
+          # 6. Valid production settings load cleanly
+          os.environ["OPENLIMS_ENCRYPTION_KEYS"] = Fernet.generate_key().decode()
+          os.environ["OPENLIMS_ALLOWED_HOSTS"] = "lims.example.org"
+          os.environ["OPENLIMS_CSRF_TRUSTED_ORIGINS"] = "https://lims.example.org"
+          m = reload_mod("openlims.settings.production")
+          assert m.DEBUG is False
+          assert m.SECURE_SSL_REDIRECT is True
+          assert m.SECURE_REDIRECT_EXEMPT == [r"^healthz$", r"^readyz$"]
+          assert m.CACHES["default"]["BACKEND"] == "django.core.cache.backends.db.DatabaseCache"
+          print("OK: production.py loaded cleanly with valid env")
+          PY
