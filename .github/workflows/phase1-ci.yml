@@ -2652,14 +2652,22 @@ jobs:
               reauth_req.user = reauth_u
               django_login(reauth_req, reauth_u, backend="django.contrib.auth.backends.ModelBackend")
               reauth_req.session["oidc_auth_time"] = 100
-              reauth_sa = SocialAccount.objects.create(
+              from django.contrib.messages.storage.fallback import FallbackStorage
+
+              reauth_req._messages = FallbackStorage(reauth_req)
+              SocialAccount.objects.create(
                   user=reauth_u,
+                  provider="corp-idp",
+                  uid="reauth-uid-1",
+                  extra_data={"id_token": {"auth_time": 100}},
+              )
+              reauth_incoming_sa = SocialAccount(
                   provider="corp-idp",
                   uid="reauth-uid-1",
                   extra_data={"id_token": {"auth_time": 1700000789}},
               )
               reauth_provider = OpenIDConnectProvider(reauth_req, app=reauth_app)
-              reauth_sl = SocialLogin(user=reauth_u, account=reauth_sa)
+              reauth_sl = SocialLogin(user=User(email="reauth-sso@example.org"), account=reauth_incoming_sa)
               reauth_sl.provider = reauth_provider
               reauth_sl.state = {"process": "login"}
               reauth_resp = allauth_complete_login(reauth_req, reauth_sl)
