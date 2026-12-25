@@ -862,14 +862,30 @@ jobs:
                           rot_raw = cur.fetchone()[0]
                       f2 = Fernet(key2.encode("ascii"))
                       assert f2.extract_timestamp(rot_raw.encode("utf-8")) == orig_ts
-                      # Verify all 505 non-null rows decrypt cleanly
+                      # Verify all 505 non-null, non-empty rows decrypt cleanly via ORM
+                      # (Use Length > 0 because .exclude(secret="") encrypts "" into a random token.)
+                      from django.db.models.functions import Length
+
                       loaded = list(
                           RotationProbe.objects.filter(secret__isnull=False)
-                          .exclude(secret="")
-                          .values_list("secret", "encrypted_data")
+                          .annotate(secret_len=Length("secret"))
+                          .filter(secret_len__gt=0)
+                          .values_list("secret", "encrypted_data", "nullable_json")
                       )
                       assert len(loaded) == 505
-                      assert {d["idx"] for _, d in loaded} == set(range(505))
+                      assert {d["idx"] for _, d, _ in loaded} == set(range(505))
+                      assert all(nj == {} for _, _, nj in loaded)
+                      with connection.cursor() as cur:
+                          cur.execute(
+                              f"SELECT COUNT(*) FROM {RotationProbe._meta.db_table} "
+                              "WHERE secret IS NULL AND nullable_json IS NULL AND encrypted_data = ''"
+                          )
+                          assert cur.fetchone() == (1,)
+                          cur.execute(
+                              f"SELECT COUNT(*) FROM {RotationProbe._meta.db_table} "
+                              "WHERE secret = '' AND nullable_json = '' AND encrypted_data = ''"
+                          )
+                          assert cur.fetchone() == (1,)
                       # Double-run must not double-encrypt
                       call_command("rotate_encryption_keys", stdout=io.StringIO())
                       with connection.cursor() as cur:
