@@ -1869,44 +1869,6 @@ jobs:
           key2 = Fernet.generate_key().decode("ascii")
           tmp_root = tempfile.TemporaryDirectory(prefix="openlims-m3-accounts-")
 
-          # Build an inline URLconf module so apps.ui / apps.audit are not required.
-          urlmod = types.ModuleType("_m3_accounts_urls")
-
-          from apps.core.views import healthz, readyz
-
-          def _ok_view(_request):
-              return HttpResponse("ok")
-
-          def _boom_view(_request):
-              raise RuntimeError("boom")
-
-          def _ctx_view(_request):
-              from apps.core.context import get_request_context
-
-              ctx = get_request_context()
-              return JsonResponse(
-                  {
-                      "actor_id": ctx.actor_id if ctx else None,
-                      "actor_roles": list(ctx.actor_roles) if ctx else [],
-                      "ip_address": ctx.ip_address if ctx else None,
-                      "request_id": ctx.request_id if ctx else "",
-                      "source": ctx.source if ctx else "",
-                  }
-              )
-
-          urlmod.urlpatterns = [
-              path("healthz", healthz, name="healthz"),
-              path("readyz", readyz, name="readyz"),
-              path("accounts/", include("allauth.urls")),
-              path("api/v1/probe/", _ok_view, name="api_probe"),
-              path("mcp/", _ok_view, name="mcp_probe"),
-              path("static/probe.css", _ok_view, name="static_probe"),
-              path("boom/", _boom_view, name="boom"),
-              path("ctx/", _ctx_view, name="ctx"),
-              path("", _ok_view, name="home"),
-          ]
-          sys.modules["_m3_accounts_urls"] = urlmod
-
           settings.configure(
               SECRET_KEY=base64.urlsafe_b64encode(os.urandom(48)).decode("ascii"),
               DEBUG=False,
@@ -2004,6 +1966,44 @@ jobs:
               TIME_ZONE="UTC",
           )
           django.setup()
+
+          # Build an inline URLconf module after django.setup() so allauth imports cleanly.
+          from apps.core.views import healthz, readyz
+
+          urlmod = types.ModuleType("_m3_accounts_urls")
+
+          def _ok_view(_request):
+              return HttpResponse("ok")
+
+          def _boom_view(_request):
+              raise RuntimeError("boom")
+
+          def _ctx_view(_request):
+              from apps.core.context import get_request_context
+
+              ctx = get_request_context()
+              return JsonResponse(
+                  {
+                      "actor_id": ctx.actor_id if ctx else None,
+                      "actor_roles": list(ctx.actor_roles) if ctx else [],
+                      "ip_address": ctx.ip_address if ctx else None,
+                      "request_id": ctx.request_id if ctx else "",
+                      "source": ctx.source if ctx else "",
+                  }
+              )
+
+          urlmod.urlpatterns = [
+              path("healthz", healthz, name="healthz"),
+              path("readyz", readyz, name="readyz"),
+              path("accounts/", include("allauth.urls")),
+              path("api/v1/probe/", _ok_view, name="api_probe"),
+              path("mcp/", _ok_view, name="mcp_probe"),
+              path("static/probe.css", _ok_view, name="static_probe"),
+              path("boom/", _boom_view, name="boom"),
+              path("ctx/", _ctx_view, name="ctx"),
+              path("", _ok_view, name="home"),
+          ]
+          sys.modules["_m3_accounts_urls"] = urlmod
 
           from allauth.core.exceptions import ImmediateHttpResponse
           from allauth.mfa.models import Authenticator
