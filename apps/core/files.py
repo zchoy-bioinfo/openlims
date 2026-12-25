@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import io
 import logging
 import posixpath
 import re
 import stat
+import struct
 import threading
 import unicodedata
 import urllib.parse
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -32,7 +35,9 @@ MAX_OOXML_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
 MAX_OOXML_COMPRESSION_RATIO = 100
 _OOXML_RATIO_MIN_UNCOMPRESSED_BYTES = 1_048_576
 _OOXML_CONTENT_TYPES_ENTRY = "[Content_Types].xml"
-_OOXML_MACRO_ENTRIES_LOWER: frozenset[str] = frozenset({"word/vbaproject.bin", "xl/vbaproject.bin"})
+_OOXML_MACRO_BASENAMES_LOWER: frozenset[str] = frozenset(
+    {"vbaproject.bin", "vbaprojectsignature.bin", "vbadata.xml"}
+)
 
 _TEXT_EXT_TO_MIME: dict[str, str] = {
     ".csv": "text/csv",
@@ -91,7 +96,11 @@ def _normalize_storage_path(raw: Any) -> str:
         candidate = name if isinstance(name, str) else ""
     if not candidate or not candidate.strip():
         return ""
-    cleaned = candidate.replace("\\", "/").lstrip("/")
+    if _UPLOAD_CONTROL_CHARS_RE.search(candidate) is not None:
+        raise SuspiciousFileOperation("Storage path contains control characters.")
+    if candidate.startswith(("/", "\\")):
+        raise SuspiciousFileOperation("Absolute storage paths are not allowed.")
+    cleaned = candidate.replace("\\", "/")
     if not cleaned:
         return ""
     if any(part == ".." for part in cleaned.split("/")):
@@ -145,7 +154,11 @@ def get_referenced_storage_paths() -> set[str]:
             reg.file_field, flat=True
         )
         for raw_value in qs.iterator():
-            normalized = _normalize_storage_path(raw_value)
+            try:
+                normalized = _normalize_storage_path(raw_value)
+            except (SuspiciousFileOperation, ValueError):
+                logger.warning("Skipping suspicious storage path while collecting references.")
+                continue
             if normalized:
                 paths.add(normalized)
     return paths
@@ -166,13 +179,13 @@ def get_lab_storage_usage_bytes(lab: Any) -> int:
             .values_list(reg.file_field, flat=True)
         )
         for raw_value in qs.iterator():
-            normalized = _normalize_storage_path(raw_value)
-            if not normalized or normalized in seen_paths:
-                continue
-            seen_paths.add(normalized)
             try:
+                normalized = _normalize_storage_path(raw_value)
+                if not normalized or normalized in seen_paths:
+                    continue
+                seen_paths.add(normalized)
                 total_bytes += int(default_storage.size(normalized))
-            except SuspiciousFileOperation:
+            except (SuspiciousFileOperation, ValueError):
                 logger.warning("Skipping suspicious storage path during quota calculation.")
                 continue
             except (FileNotFoundError, OSError):
@@ -181,57 +194,222 @@ def get_lab_storage_usage_bytes(lab: Any) -> int:
 
 
 def _inspect_ooxml_zip(uploaded_file: Any, ext: str) -> str | None:
-    """Verify OOXML ZIP entries for .docx/.xlsx when filetype reports application/zip."""
+    """Verify OOXML ZIP entries for .docx/.xlsx against macros, spoofing, and zip bombs."""
     sentinel_entry, expected_mime = _OOXML_SENTINELS[ext]
-    if not (hasattr(uploaded_file, "seek") and callable(uploaded_file.seek)):
+    if not _rewind(uploaded_file):
         return None
     try:
-        _rewind(uploaded_file)
+        uploaded_file.seek(0, io.SEEK_END)
+        file_end = uploaded_file.tell()
+        if not isinstance(file_end, int) or file_end < 22:
+            return None
+        uploaded_file.seek(file_end - 22)
+        eocd_tail = uploaded_file.read(22)
+        if len(eocd_tail) != 22 or eocd_tail[:4] != b"PK\x05\x06":
+            return None
+        if struct.unpack("<H", eocd_tail[20:22])[0] != 0:
+            return None
+        cd_size, cd_offset = struct.unpack("<II", eocd_tail[12:20])
+        if cd_size != 0xFFFFFFFF and cd_offset != 0xFFFFFFFF:
+            has_zip64_locator = False
+            if file_end >= 42:
+                uploaded_file.seek(file_end - 42)
+                has_zip64_locator = uploaded_file.read(4) == b"PK\x06\x07"
+            if not has_zip64_locator and cd_offset + cd_size != file_end - 22:
+                return None
+
+        if not _rewind(uploaded_file):
+            return None
         with zipfile.ZipFile(uploaded_file, "r") as zf:
+            if zf.comment:
+                return None
             infos = zf.infolist()
             if len(infos) > MAX_OOXML_ENTRIES:
                 return None
 
-            seen_names: set[str] = set()
-            total_uncompressed = 0
+            seen_canon: set[str] = set()
+            exact_declared: set[str] = set()
+            total_declared_uncompressed = 0
             total_compressed = 0
 
             for info in infos:
-                name = info.filename
-                if name in seen_names:
+                raw_name = info.filename
+                if (
+                    "\\" in raw_name
+                    or "\x00" in raw_name
+                    or raw_name.startswith("/")
+                    or any(part == ".." for part in raw_name.split("/"))
+                ):
                     return None
-                seen_names.add(name)
+                is_dir = raw_name.endswith("/")
+                stripped = raw_name.rstrip("/") if is_dir else raw_name
+                canon_base = posixpath.normpath(stripped).casefold() if stripped else ""
+                if not canon_base or canon_base in (".", "..") or canon_base.startswith("../"):
+                    return None
+                canon = f"{canon_base}/" if is_dir else canon_base
+                if canon in seen_canon:
+                    return None
+                seen_canon.add(canon)
+                exact_declared.add(raw_name)
 
-                if name.lower() in _OOXML_MACRO_ENTRIES_LOWER:
+                if posixpath.basename(canon_base) in _OOXML_MACRO_BASENAMES_LOWER:
                     return None
-                if (info.external_attr >> 16) & 0o170000 == stat.S_IFLNK:
+                if "/macrosheets/" in f"/{canon}":
+                    return None
+                if info.flag_bits & 0x1:
+                    return None
+                unix_mode = info.external_attr >> 16
+                file_type = stat.S_IFMT(unix_mode)
+                if file_type != 0 and file_type not in (stat.S_IFREG, stat.S_IFDIR):
                     return None
                 if info.file_size < 0 or info.compress_size < 0:
                     return None
                 if info.file_size > 0 and info.compress_size == 0:
                     return None
 
-                total_uncompressed += info.file_size
+                header_offset = info.header_offset
+                if (
+                    not isinstance(header_offset, int)
+                    or header_offset < 0
+                    or header_offset > file_end - 30
+                ):
+                    return None
+                uploaded_file.seek(header_offset)
+                lfh = uploaded_file.read(30)
+                if len(lfh) != 30:
+                    return None
+                (
+                    lfh_sig,
+                    _lfh_version,
+                    lfh_flags,
+                    lfh_compress_type,
+                    _lfh_mod_time,
+                    _lfh_mod_date,
+                    _lfh_crc,
+                    lfh_compress_size,
+                    lfh_file_size,
+                    lfh_fname_len,
+                    _lfh_extra_len,
+                ) = struct.unpack("<4sHHHHHIIIHH", lfh)
+                if lfh_sig != b"PK\x03\x04":
+                    return None
+                lfh_fname_bytes = uploaded_file.read(lfh_fname_len)
+                if len(lfh_fname_bytes) != lfh_fname_len:
+                    return None
+                lfh_encoding = "utf-8" if (lfh_flags & 0x800) else "cp437"
+                try:
+                    lfh_fname = lfh_fname_bytes.decode(lfh_encoding)
+                except UnicodeDecodeError:
+                    return None
+                if (
+                    lfh_fname != raw_name
+                    or lfh_flags != info.flag_bits
+                    or lfh_compress_type != info.compress_type
+                ):
+                    return None
+                if (info.flag_bits & 0x08) == 0:
+                    if (
+                        lfh_compress_size != 0xFFFFFFFF
+                        and info.compress_size != 0xFFFFFFFF
+                        and lfh_compress_size != info.compress_size
+                    ):
+                        return None
+                    if (
+                        lfh_file_size != 0xFFFFFFFF
+                        and info.file_size != 0xFFFFFFFF
+                        and lfh_file_size != info.file_size
+                    ):
+                        return None
+
+                total_declared_uncompressed += info.file_size
                 total_compressed += info.compress_size
-                if total_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
+                if total_declared_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
                     return None
 
-            if total_uncompressed > _OOXML_RATIO_MIN_UNCOMPRESSED_BYTES and (
+            if total_declared_uncompressed >= _OOXML_RATIO_MIN_UNCOMPRESSED_BYTES and (
                 total_compressed == 0
-                or total_uncompressed > total_compressed * MAX_OOXML_COMPRESSION_RATIO
+                or total_declared_uncompressed > total_compressed * MAX_OOXML_COMPRESSION_RATIO
             ):
                 return None
 
-            if _OOXML_CONTENT_TYPES_ENTRY in seen_names and sentinel_entry in seen_names:
+            if (
+                _OOXML_CONTENT_TYPES_ENTRY not in exact_declared
+                or sentinel_entry not in exact_declared
+            ):
+                return None
+
+            total_actual_uncompressed = 0
+            nonempty_exact_names: set[str] = set()
+            for info in infos:
+                entry_actual_size = 0
+                with zf.open(info, "r") as member:
+                    while True:
+                        remaining = MAX_OOXML_UNCOMPRESSED_BYTES - total_actual_uncompressed
+                        read_len = min(_UPLOAD_CHUNK_SIZE, remaining + 1)
+                        chunk = member.read(read_len)
+                        if not chunk:
+                            break
+                        entry_actual_size += len(chunk)
+                        total_actual_uncompressed += len(chunk)
+                        if total_actual_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
+                            return None
+                if entry_actual_size != info.file_size:
+                    return None
+                if entry_actual_size > 0:
+                    nonempty_exact_names.add(info.filename)
+
+            if total_actual_uncompressed >= _OOXML_RATIO_MIN_UNCOMPRESSED_BYTES and (
+                total_compressed == 0
+                or total_actual_uncompressed > total_compressed * MAX_OOXML_COMPRESSION_RATIO
+            ):
+                return None
+
+            if (
+                _OOXML_CONTENT_TYPES_ENTRY in nonempty_exact_names
+                and sentinel_entry in nonempty_exact_names
+            ):
                 return expected_mime
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        OSError,
+        ValueError,
+        struct.error,
+        zlib.error,
+        EOFError,
+        NotImplementedError,
+        io.UnsupportedOperation,
+    ):
         return None
     return None
 
 
-def _rewind(file_obj: Any) -> None:
-    if hasattr(file_obj, "seek") and callable(file_obj.seek):
-        file_obj.seek(0)
+def _rewind(file_obj: Any) -> bool:
+    seekable = getattr(file_obj, "seekable", None)
+    if callable(seekable):
+        try:
+            if not seekable():
+                return False
+        except (io.UnsupportedOperation, OSError):
+            return False
+    seek = getattr(file_obj, "seek", None)
+    if not callable(seek):
+        return False
+    try:
+        seek(0)
+    except (io.UnsupportedOperation, OSError):
+        return False
+    return True
+
+
+def _has_unsafe_upload_name_char(name: str) -> bool:
+    for ch in name:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            return True
+        if unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"}:
+            return True
+    return False
 
 
 def validate_and_hash_upload(
@@ -257,7 +435,7 @@ def validate_and_hash_upload(
     if (
         not isinstance(raw_name, str)
         or not raw_name.strip()
-        or _UPLOAD_CONTROL_CHARS_RE.search(raw_name) is not None
+        or _has_unsafe_upload_name_char(raw_name)
         or raw_name.endswith(("/", "\\"))
     ):
         raise ValidationError("Invalid upload filename.", code="invalid_filename")
@@ -351,7 +529,12 @@ def validate_and_hash_upload(
             expected_mimes = _BINARY_EXT_EXPECTED_MIMES.get(ext, frozenset())
             if ext in _OOXML_SENTINELS and detected_mime in ({"application/zip"} | expected_mimes):
                 detected_mime = _inspect_ooxml_zip(uploaded_file, ext)
-            if detected_mime is None or detected_mime not in expected_mimes:
+                if detected_mime is None:
+                    raise ValidationError(
+                        f"OOXML archive validation failed for extension {ext!r}.",
+                        code="mime_mismatch",
+                    )
+            if detected_mime not in expected_mimes:
                 raise ValidationError(
                     f"Detected MIME type {kind.mime!r} does not match extension {ext!r}.",
                     code="mime_mismatch",
@@ -376,11 +559,13 @@ def _sanitize_download_filename(original_filename: str) -> tuple[str, str]:
     segments = [seg for seg in normalized.split("/") if seg]
     basename = segments[-1] if segments else ""
     without_controls = "".join(
-        ch for ch in basename if unicodedata.category(ch) not in {"Cc", "Cf"}
+        ch
+        for ch in basename
+        if not (0xD800 <= ord(ch) <= 0xDFFF)
+        and unicodedata.category(ch) not in {"Cc", "Cf", "Zl", "Zp"}
     )
     cleaned = _UNSAFE_FILENAME_CHARS_RE.sub("", without_controls)
-    while ".." in cleaned:
-        cleaned = cleaned.replace("..", "")
+    cleaned = re.sub(r"\.{2,}", ".", cleaned)
     cleaned = cleaned.strip(" .")
     if not cleaned:
         return ("download", "download")

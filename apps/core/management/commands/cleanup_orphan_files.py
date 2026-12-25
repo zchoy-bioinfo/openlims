@@ -6,6 +6,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from django.core.exceptions import SuspiciousFileOperation
 from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.management.base import BaseCommand, CommandParser
 from django.utils import timezone
@@ -36,9 +37,18 @@ def _is_safe_local_path(local_root: str, rel_path: str) -> bool:
         return False
 
 
-def _walk_storage_files(prefix: str = "", *, _local_root: Any = _UNSET) -> list[str]:
+def _walk_storage_files(
+    prefix: str = "",
+    *,
+    _local_root: Any = _UNSET,
+    _visited_prefixes: set[str] | None = None,
+) -> list[str]:
     """Recursively enumerate file paths in default_storage using POSIX separators."""
     local_root = _get_local_storage_root() if _local_root is _UNSET else _local_root
+    visited = _visited_prefixes if _visited_prefixes is not None else set()
+    if prefix in visited:
+        return []
+    visited.add(prefix)
     try:
         subdirs, filenames = default_storage.listdir(prefix)
     except FileNotFoundError:
@@ -46,10 +56,19 @@ def _walk_storage_files(prefix: str = "", *, _local_root: Any = _UNSET) -> list[
 
     collected: list[str] = []
     for filename in filenames:
-        if not isinstance(filename, str) or filename in ("", ".", ".."):
+        if (
+            not isinstance(filename, str)
+            or filename in ("", ".", "..")
+            or "/" in filename
+            or "\\" in filename
+            or "\x00" in filename
+        ):
             continue
         raw_rel = f"{prefix}/{filename}" if prefix else filename
-        rel_path = _normalize_storage_path(raw_rel)
+        try:
+            rel_path = _normalize_storage_path(raw_rel)
+        except SuspiciousFileOperation:
+            continue
         if not rel_path:
             continue
         if local_root is not None and not _is_safe_local_path(local_root, rel_path):
@@ -58,16 +77,30 @@ def _walk_storage_files(prefix: str = "", *, _local_root: Any = _UNSET) -> list[
     for subdir in subdirs:
         if not isinstance(subdir, str):
             continue
-        cleaned_subdir = subdir.replace("\\", "/").rstrip("/")
-        if cleaned_subdir in ("", ".", ".."):
+        cleaned_subdir = subdir.rstrip("/")
+        if (
+            cleaned_subdir in ("", ".", "..")
+            or "/" in cleaned_subdir
+            or "\\" in cleaned_subdir
+            or "\x00" in cleaned_subdir
+        ):
             continue
         raw_child = f"{prefix}/{cleaned_subdir}" if prefix else cleaned_subdir
-        child_prefix = _normalize_storage_path(raw_child)
-        if not child_prefix:
+        try:
+            child_prefix = _normalize_storage_path(raw_child)
+        except SuspiciousFileOperation:
+            continue
+        if not child_prefix or child_prefix == prefix or child_prefix in visited:
             continue
         if local_root is not None and not _is_safe_local_path(local_root, child_prefix):
             continue
-        collected.extend(_walk_storage_files(child_prefix, _local_root=local_root))
+        collected.extend(
+            _walk_storage_files(
+                child_prefix,
+                _local_root=local_root,
+                _visited_prefixes=visited,
+            )
+        )
     return collected
 
 

@@ -201,8 +201,10 @@ jobs:
           import io
           import json
           import os
+          import pickle
           import socket
           import stat
+          import struct
           import sys
           import tempfile
           import threading
@@ -211,6 +213,7 @@ jobs:
           import urllib.parse
           import warnings
           import zipfile
+          import zlib
           from collections import UserDict
           from datetime import UTC, datetime
           from pathlib import Path
@@ -887,6 +890,206 @@ jobs:
               assert files_mod.validate_and_hash_upload(SimpleUploadedFile("ok.docx", docx_bytes))[0] == (
                   "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
               )
+
+              # r3 regressions: OOXML path canonicalization, macro variants, dupes, traversal,
+              # encryption, S_IFIFO, LFH/CD mismatch, lying CD, spoofed CD+LFH, polyglot, 1 MiB ratio,
+              # 0-byte sentinels, unseekable io.RawIOBase, quota/path controls, surrogates, dots
+              def _make_ooxml_with(extra_fn, base_sentinel=("word/document.xml", "<document/>")):
+                  return _zip_bytes(
+                      lambda zf: (
+                          zf.writestr("[Content_Types].xml", "<Types/>"),
+                          zf.writestr(base_sentinel[0], base_sentinel[1]),
+                          extra_fn(zf),
+                      )
+                  )
+
+              with warnings.catch_warnings():
+                  warnings.simplefilter("ignore", UserWarning)
+                  r3_bad_ooxml = [
+                      ("bs_macro.docx", _make_ooxml_with(lambda zf: zf.writestr("word\\vbaProject.bin", b"m"))),
+                      ("bs_macro.xlsx", _make_ooxml_with(lambda zf: zf.writestr("xl\\vbaProject.bin", b"m"), ("xl/workbook.xml", "<workbook/>"))),
+                      ("dotslash_macro.docx", _make_ooxml_with(lambda zf: zf.writestr("./word/vbaProject.bin", b"m"))),
+                      ("dblslash_macro.docx", _make_ooxml_with(lambda zf: zf.writestr("word//vbaProject.bin", b"m"))),
+                      ("nested_macro.docx", _make_ooxml_with(lambda zf: zf.writestr("word/media/vbaProject.bin", b"m"))),
+                      ("sig_macro.xlsx", _make_ooxml_with(lambda zf: zf.writestr("xl/vbaProjectSignature.bin", b"m"), ("xl/workbook.xml", "<workbook/>"))),
+                      ("vbadata.docx", _make_ooxml_with(lambda zf: zf.writestr("word/vbaData.xml", b"<v/>"))),
+                      ("macrosheet.xlsx", _make_ooxml_with(lambda zf: zf.writestr("xl/macrosheets/sheet1.xml", b"<s/>"), ("xl/workbook.xml", "<workbook/>"))),
+                      ("root_macrosheet.xlsx", _make_ooxml_with(lambda zf: zf.writestr("macrosheets/sheet1.xml", b"<s/>"), ("xl/workbook.xml", "<workbook/>"))),
+                      ("case_dup.docx", _make_ooxml_with(lambda zf: zf.writestr("WORD/DOCUMENT.XML", "<document/>"))),
+                      ("dotslash_dup.docx", _make_ooxml_with(lambda zf: zf.writestr("./word/document.xml", "<document/>"))),
+                      ("dblslash_dup.docx", _make_ooxml_with(lambda zf: zf.writestr("word//document.xml", "<document/>"))),
+                      ("bs_dup.docx", _make_ooxml_with(lambda zf: zf.writestr("word\\document.xml", "<document/>"))),
+                      ("traversal.docx", _make_ooxml_with(lambda zf: zf.writestr("../../evil.xml", "<x/>"))),
+                      ("zero_sentinel.xlsx", _zip_bytes(lambda zf: (zf.writestr("[Content_Types].xml", ""), zf.writestr("xl/workbook.xml", "")))),
+                      ("trailing_poly.xlsx", xlsx_bytes + b"<script>alert(1)</script>" * 5),
+                  ]
+              # EOCD comment polyglot
+              eocd_buf = io.BytesIO()
+              with zipfile.ZipFile(eocd_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  zf.writestr("[Content_Types].xml", "<Types/>")
+                  zf.writestr("xl/workbook.xml", "<workbook/>")
+                  zf.comment = b"<script>alert(1)</script>"
+              r3_bad_ooxml.append(("comment_poly.xlsx", eocd_buf.getvalue()))
+
+              # S_IFIFO entry
+              def _add_fifo(zf):
+                  zi = zipfile.ZipInfo("word/media/pipe")
+                  zi.create_system = 3
+                  zi.external_attr = (stat.S_IFIFO | 0o644) << 16
+                  zf.writestr(zi, b"")
+
+              r3_bad_ooxml.append(("fifo.docx", _make_ooxml_with(_add_fifo)))
+
+              # Encrypted ZIP flag (bit 0) on both LFH and CD
+              enc_base = bytearray(
+                  _make_ooxml_with(lambda zf: zf.writestr("word/safe.bin", b"secret"))
+              )
+              enc_lh_pos = enc_base.find(b"PK\x03\x04", 1)
+              while enc_lh_pos != -1:
+                  fl = struct.unpack_from("<H", enc_base, enc_lh_pos + 6)[0] | 0x1
+                  struct.pack_into("<H", enc_base, enc_lh_pos + 6, fl)
+                  enc_lh_pos = enc_base.find(b"PK\x03\x04", enc_lh_pos + 4)
+              enc_cd_pos = enc_base.find(b"PK\x01\x02")
+              while enc_cd_pos != -1:
+                  fl = struct.unpack_from("<H", enc_base, enc_cd_pos + 8)[0] | 0x1
+                  struct.pack_into("<H", enc_base, enc_cd_pos + 8, fl)
+                  enc_cd_pos = enc_base.find(b"PK\x01\x02", enc_cd_pos + 4)
+              r3_bad_ooxml.append(("encrypted.docx", bytes(enc_base)))
+
+              # LFH-vs-CD filename spoof (LH says word/vbaProject.bin, CD says word/safe_name1.bin)
+              spoof_base = bytearray(
+                  _make_ooxml_with(lambda zf: zf.writestr("word/vbaProject.bin", b"macro"))
+              )
+              cd_macro_pos = spoof_base.rfind(b"word/vbaProject.bin")
+              assert cd_macro_pos > spoof_base.find(b"PK\x01\x02")
+              spoof_base[cd_macro_pos : cd_macro_pos + len(b"word/vbaProject.bin")] = b"word/safe_name1.bin"
+              r3_bad_ooxml.append(("lfh_cd_spoof.docx", bytes(spoof_base)))
+
+              # Lying CD file_size=10 vs real 2 MiB deflate stream + spoofed CD&LFH file_size=100
+              raw_2m = b"\x00" * (2 * 1024 * 1024)
+              crc_2m = zlib.crc32(raw_2m) & 0xFFFFFFFF
+              comp_obj = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+              comp_2m = comp_obj.compress(raw_2m) + comp_obj.flush()
+              def _build_spoof_zip(lh_size, cd_size, data_bytes, crc_val):
+                  buf = bytearray()
+                  entries = [
+                      (b"[Content_Types].xml", b"<Types/>", 8, 8, zlib.crc32(b"<Types/>") & 0xFFFFFFFF),
+                      (b"xl/workbook.xml", b"<workbook/>", 11, 11, zlib.crc32(b"<workbook/>") & 0xFFFFFFFF),
+                      (b"xl/bomb.bin", data_bytes, lh_size, cd_size, crc_val),
+                  ]
+                  cd_buf = bytearray()
+                  for idx, (nm, payload, lhs, cds, crcv) in enumerate(entries):
+                      off = len(buf)
+                      ctype = 8 if idx == 2 else 0
+                      buf += struct.pack("<4sHHHHHIIIHH", b"PK\x03\x04", 20, 0, ctype, 0, 0, crcv, len(payload), lhs, len(nm), 0)
+                      buf += nm + payload
+                      cd_buf += struct.pack("<4sHHHHHHIIIHHHHHII", b"PK\x01\x02", 20, 20, 0, ctype, 0, 0, crcv, len(payload), cds, len(nm), 0, 0, 0, 0, 0, off)
+                      cd_buf += nm
+                  cd_off = len(buf)
+                  buf += cd_buf
+                  buf += struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, len(entries), len(entries), len(cd_buf), cd_off, 0)
+                  return bytes(buf)
+
+              r3_bad_ooxml.append(("lying_cd.xlsx", _build_spoof_zip(len(raw_2m), 10, comp_2m, crc_2m)))
+              r3_bad_ooxml.append(("spoof_both.xlsx", _build_spoof_zip(100, 100, comp_2m, crc_2m)))
+
+              # Exact 1 MiB (1,048,576 B) high-ratio bomb (>100:1) rejected with >=
+              raw_1m = b"\x00" * (1024 * 1024)
+              crc_1m = zlib.crc32(raw_1m) & 0xFFFFFFFF
+              c1 = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+              comp_1m = c1.compress(raw_1m) + c1.flush()
+              r3_bad_ooxml.append(("ratio_1m.xlsx", _build_spoof_zip(len(raw_1m), len(raw_1m), comp_1m, crc_1m)))
+
+              for bad_ooxml_name, bad_ooxml_bytes in r3_bad_ooxml:
+                  try:
+                      files_mod.validate_and_hash_upload(
+                          SimpleUploadedFile(bad_ooxml_name, bad_ooxml_bytes)
+                      )
+                  except ValidationError as exc:
+                      assert exc.code == "mime_mismatch", (bad_ooxml_name, exc.code)
+                      assert "OOXML archive validation failed" in exc.message, (bad_ooxml_name, exc.message)
+                  else:
+                      raise AssertionError(f"Expected ValidationError for {bad_ooxml_name}")
+
+              # Real unseekable io.RawIOBase subclass (seekable() -> False, seek() raises UnsupportedOperation)
+              class UnseekableRaw(io.RawIOBase):
+                  def __init__(self, data, name):
+                      self._data = data
+                      self._pos = 0
+                      self.name = name
+
+                  def readable(self):
+                      return True
+
+                  def seekable(self):
+                      return False
+
+                  def read(self, n=-1):
+                      if n is None or n < 0:
+                          out = self._data[self._pos :]
+                          self._pos = len(self._data)
+                          return out
+                      out = self._data[self._pos : self._pos + n]
+                      self._pos += len(out)
+                      return out
+
+              txt_raw = UnseekableRaw(b"hello unseekable\n", "stream.txt")
+              r_unseek_txt = files_mod.validate_and_hash_upload(txt_raw)
+              assert r_unseek_txt == ("text/plain", hashlib.sha256(b"hello unseekable\n").hexdigest(), 17)
+              docx_raw = UnseekableRaw(docx_bytes, "stream.docx")
+              try:
+                  files_mod.validate_and_hash_upload(docx_raw)
+              except ValidationError as exc:
+                  assert exc.code == "mime_mismatch", exc.code
+                  assert "OOXML archive validation failed" in exc.message, exc.message
+              else:
+                  raise AssertionError("Expected ValidationError for unseekable io.RawIOBase .docx")
+
+              # _normalize_storage_path rejects leading '/', '\\', '\x00', and control chars
+              for susp_path in (
+                  "/attachments/victim.pdf",
+                  "//etc/passwd",
+                  "\\abs\\path",
+                  "a/b\x00c.txt",
+                  "a\nb.txt",
+                  "bad\x85.txt",
+              ):
+                  try:
+                      files_mod._normalize_storage_path(susp_path)
+                  except SuspiciousFileOperation:
+                      pass
+                  else:
+                      raise AssertionError(f"Expected SuspiciousFileOperation for {susp_path!r}")
+
+              # raw_name rejects lone surrogate, BiDi, zero-width, Zl/Zp
+              for bad_uni_name in (
+                  "\ud800.txt",
+                  "evil\u202e.txt",
+                  "zw\u200b.txt",
+                  "sep\u2028.txt",
+                  "psep\u2029.txt",
+              ):
+                  us = io.BytesIO(b"ok")
+                  us.name = bad_uni_name
+                  try:
+                      files_mod.validate_and_hash_upload(us)
+                  except ValidationError as exc:
+                      assert exc.code == "invalid_filename", (bad_uni_name, exc.code)
+                  else:
+                      raise AssertionError(f"Expected invalid_filename for {bad_uni_name!r}")
+
+              # serve_protected_file / _sanitize_download_filename handles surrogates, Zl/Zp, repeated dots
+              r_sur = files_mod.serve_protected_file(io.BytesIO(b"s"), "\ud800.pdf", "application/pdf")
+              assert 'filename="pdf"' in r_sur.headers["Content-Disposition"]
+              assert files_mod._sanitize_download_filename("α\u2028.pdf") == ("download.pdf", "α.pdf")
+              assert files_mod._sanitize_download_filename("α\u2029.pdf") == ("download.pdf", "α.pdf")
+              assert files_mod._sanitize_download_filename("α..pdf") == ("download.pdf", "α.pdf")
+              assert files_mod._sanitize_download_filename("foo..bar.txt") == ("foo.bar.txt", "foo.bar.txt")
+              assert files_mod._sanitize_download_filename("...") == ("download", "download")
+              assert files_mod._sanitize_download_filename(".pdf") == ("pdf", "pdf")
+              assert files_mod._sanitize_download_filename("..pdf") == ("pdf", "pdf")
+              assert files_mod._sanitize_download_filename("   .pdf") == ("pdf", "pdf")
+              assert files_mod._sanitize_download_filename("α.pdf") == ("download.pdf", "α.pdf")
               print("OK: files.py validation, OOXML guards, BiDi/ext, traversal, serving passed")
 
               # 9. redaction.py
@@ -998,7 +1201,60 @@ jobs:
                   "client_secret": "[REDACTED]",
                   "mcp": True,
               }
-              print("OK: redaction.py scrubbing, cycles/depth/Mappings/case, FIFO hooks passed")
+              # r3 regressions: binary DAG depth 25 budget, PAẞWORD, bytes keys,
+              # CollidingStr, custom __deepcopy__ errors, Mapping TypeError message
+              dag_node = ["leaf"]
+              for _ in range(25):
+                  dag_node = [dag_node, dag_node]
+              t_dag = time.monotonic()
+              dag25_out = red_mod.redact_audit_changes({"dag": dag_node})
+              dt_dag = time.monotonic() - t_dag
+              assert dt_dag < 1.0, f"Binary DAG redaction too slow: {dt_dag:.3f}s"
+              assert "[REDACTED]" in json.dumps(dag25_out)
+
+              class CollidingStr(str):
+                  def lower(self):
+                      return "safe_key"
+
+                  def casefold(self):
+                      return "safe_key"
+
+              col_key = CollidingStr("password")
+              uni_bytes_out = red_mod.redact_audit_changes(
+                  {
+                      "PA\u1e9eWORD": "sharp-s-secret",
+                      b"password": "bytes-pw-secret",
+                      b"CLIENT_SECRET": "bytes-cs-secret",
+                      b"encrypted_data": {"old": {"k": "bytes-ed-secret"}, "new": None},
+                      col_key: "colliding-secret",
+                  }
+              )
+              assert uni_bytes_out["PA\u1e9eWORD"] == "[REDACTED]"
+              assert uni_bytes_out[b"password"] == "[REDACTED]"
+              assert uni_bytes_out[b"CLIENT_SECRET"] == "[REDACTED]"
+              assert uni_bytes_out[b"encrypted_data"] == {"old": {"k": "[REDACTED]"}, "new": None}
+              assert uni_bytes_out[col_key] == "[REDACTED]"
+
+              for dc_exc in (
+                  ValueError("bad value"),
+                  pickle.PicklingError("no pickle"),
+                  NotImplementedError("no dc"),
+                  AttributeError("no attr"),
+              ):
+                  class _BadDeepcopy:
+                      def __deepcopy__(self, memo, _exc=dc_exc):
+                          raise _exc
+
+                  assert red_mod.redact_audit_changes({"obj": _BadDeepcopy()}) == {"obj": "[REDACTED]"}
+
+              try:
+                  red_mod.redact_audit_changes(["not-a-mapping"])
+              except TypeError as exc:
+                  assert "Mapping" in str(exc), str(exc)
+              else:
+                  raise AssertionError("Expected TypeError for non-Mapping changes")
+
+              print("OK: redaction.py scrubbing, cycles/depth/DAG-budget/Mappings/case/bytes, FIFO hooks passed")
 
               # 10. cleanup_orphan_files (missing root, dry-run, --delete, 24h boundary, ref model)
               call_command("cleanup_orphan_files", delete=True)  # missing root exits 0
@@ -1096,6 +1352,40 @@ jobs:
                       walked = cleanup_mod._walk_storage_files()
                   assert walked == ["root.txt", "sub/ref.txt"], walked
 
+                  # r3 regression: non-POSIX listdir hazards (subdirs=['./.', 'nested/.'], filenames with /, \, \x00)
+                  deleted_targets = []
+
+                  def _hazard_listdir(prefix):
+                      if prefix == "":
+                          return (
+                              ["./.", "nested/.", "sub"],
+                              ["sub/", "nested/.", "/leading.txt", "a\\b.txt", "bad\x00.txt", "ok.txt"],
+                          )
+                      if prefix == "sub":
+                          return (["./.", "nested/."], ["sub/", "nested/.", "nested_ok.txt"])
+                      raise AssertionError(f"Unexpected hazard prefix: {prefix!r}")
+
+                  with mock.patch.object(default_storage, "listdir", side_effect=_hazard_listdir):
+                      assert cleanup_mod._walk_storage_files(_local_root=None) == [
+                          "ok.txt",
+                          "sub/nested_ok.txt",
+                      ]
+                      with mock.patch.object(
+                          default_storage,
+                          "get_modified_time",
+                          return_value=datetime(2020, 1, 1, tzinfo=UTC),
+                      ):
+                          with mock.patch.object(
+                              default_storage,
+                              "delete",
+                              side_effect=lambda p: deleted_targets.append(p),
+                          ):
+                              with mock.patch.object(
+                                  cleanup_mod, "_get_local_storage_root", return_value=None
+                              ):
+                                  call_command("cleanup_orphan_files", delete=True, stdout=io.StringIO())
+                  assert deleted_targets == ["ok.txt", "sub/nested_ok.txt"], deleted_targets
+
                   # Regression: local symlinks pointing outside MEDIA_ROOT are never followed/deleted
                   outside_dir = Path(tmp_root.name) / "outside"
                   outside_dir.mkdir()
@@ -1115,11 +1405,46 @@ jobs:
                   f_space = _mk(" space.txt ", b"keep-space", 72)
                   CodeSequence.objects.create(prefix=" space.txt ", year=2024, last_value=0)
 
-                  # Regression: SuspiciousFileOperation caught safely in quota calculation
+                  # Regression: SuspiciousFileOperation & ValueError & bad DB paths handled safely in quota calculation
                   with mock.patch.object(
                       default_storage, "size", side_effect=SuspiciousFileOperation("bad")
                   ):
                       assert files_mod.get_lab_storage_usage_bytes(2025) == 0
+                  with mock.patch.object(
+                      default_storage, "size", side_effect=ValueError("embedded null byte")
+                  ):
+                      assert files_mod.get_lab_storage_usage_bytes(2025) == 0
+
+                  class _FakeQS:
+                      def exclude(self, **kw):
+                          return self
+
+                      def values_list(self, *a, **kw):
+                          return self
+
+                      def iterator(self):
+                          return iter(["/attachments/victim.pdf", "bad\x00name.pdf", "good.txt"])
+
+                  class _FakeManager:
+                      def filter(self, **kw):
+                          return _FakeQS()
+
+                  class _FakeModel:
+                      _default_manager = _FakeManager()
+
+                  _mk("good.txt", b"g" * 100, 1)
+                  _mk("attachments/victim.pdf", b"v" * 999, 1)
+                  fake_reg = files_mod.AttachmentRegistration(
+                      model=_FakeModel, file_field="path", lab_accessor="lab"
+                  )
+                  with mock.patch.object(
+                      files_mod, "get_registered_attachment_models", return_value=(fake_reg,)
+                  ):
+                      with mock.patch("apps.core.files.logger.warning") as warn_spy:
+                          assert files_mod.get_lab_storage_usage_bytes(2026) == 100
+                          assert warn_spy.call_count == 2
+                          for c in warn_spy.call_args_list:
+                              assert "victim" not in str(c) and "bad\x00" not in str(c)
 
                   sym_buf = io.StringIO()
                   call_command("cleanup_orphan_files", delete=True, stdout=sym_buf)
@@ -1130,7 +1455,7 @@ jobs:
                   assert sym_file.is_symlink() and sym_dir.is_symlink()
                   assert f_space.exists() and f_space.read_bytes() == b"keep-space"
               print(
-                  "OK: cleanup_orphan_files (errors/markers/symlinks/spaces), quota, FieldFile passed"
+                  "OK: cleanup_orphan_files (errors/markers/hazards/symlinks/spaces), quota, FieldFile passed"
               )
 
               # 11. rotate_encryption_keys on live PG16 dynamic model (>500 rows, NULL/'', corrupt)
@@ -1261,7 +1586,58 @@ jobs:
                       pass
                   else:
                       raise AssertionError("Row 1 should not have been rotated to key3 after rollback")
-                  # Regression: real PG16 FOR UPDATE + CAS concurrency tests (update & clear-to-NULL)
+                  rot_cmd = importlib.import_module(
+                      "apps.core.management.commands.rotate_encryption_keys"
+                  ).Command()
+
+                  # r3 regression (F3): corrupt row #3 of batch #2 (total 505 rows) ->
+                  # batch #1 commits on key2, batch #2 rolls back on key1, 0 KEY_ROTATION audit events
+                  RotationProbe.objects.all().delete()
+                  RotationProbe.objects.bulk_create(
+                      [RotationProbe(secret=f"b-{i}", encrypted_data={"b": i}) for i in range(505)],
+                      batch_size=250,
+                  )
+                  b2_ids = list(RotationProbe.objects.order_by("id").values_list("id", flat=True))
+                  assert len(b2_ids) == 505
+                  corrupt_b2_id = b2_ids[502]  # row #3 of batch #2 (indices 500..504)
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"UPDATE {RotationProbe._meta.db_table} SET secret = 'corrupted-batch2!!!' "
+                          "WHERE id = %s",
+                          [corrupt_b2_id],
+                      )
+                  audit_spy = mock.Mock()
+                  fake_audit_mod = types.ModuleType("apps.audit.services")
+                  fake_audit_mod.record_audit_event = audit_spy
+                  with mock.patch.dict(sys.modules, {"apps.audit.services": fake_audit_mod}):
+                      with mock.patch(
+                          "apps.core.management.commands.rotate_encryption_keys.apps.is_installed",
+                          return_value=True,
+                      ):
+                          with override_settings(OPENLIMS_ENCRYPTION_KEYS=[key2, key1]):
+                              try:
+                                  call_command("rotate_encryption_keys", stdout=io.StringIO())
+                              except CommandError:
+                                  pass
+                              else:
+                                  raise AssertionError("Expected CommandError for batch-2 row-#3 corruption")
+                  assert audit_spy.call_count == 0, audit_spy.call_args_list
+                  f1_b = Fernet(key1.encode("ascii"))
+                  f2_b = Fernet(key2.encode("ascii"))
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"SELECT id, secret FROM {RotationProbe._meta.db_table} "
+                          "WHERE id = ANY(%s) ORDER BY id ASC",
+                          [[b2_ids[0], b2_ids[499], b2_ids[500], b2_ids[501], corrupt_b2_id, b2_ids[503], b2_ids[504]]],
+                      )
+                      b2_map = dict(cur.fetchall())
+                  for committed_id, expected_idx in ((b2_ids[0], 0), (b2_ids[499], 499)):
+                      assert f2_b.decrypt(b2_map[committed_id].encode("utf-8")) == f"b-{expected_idx}".encode()
+                  for rolled_id, expected_idx in ((b2_ids[500], 500), (b2_ids[501], 501), (b2_ids[503], 503), (b2_ids[504], 504)):
+                      assert f1_b.decrypt(b2_map[rolled_id].encode("utf-8")) == f"b-{expected_idx}".encode()
+                  assert b2_map[corrupt_b2_id] == "corrupted-batch2!!!"
+
+                  # Regression (F1): real PG16 FOR UPDATE + EPQ contention directly on secret column
                   RotationProbe.objects.all().delete()
                   f1_c = Fernet(key1.encode("ascii"))
                   f2_c = Fernet(key2.encode("ascii"))
@@ -1277,7 +1653,7 @@ jobs:
 
                       def _rot_worker():
                           try:
-                              call_command("rotate_encryption_keys", stdout=io.StringIO())
+                              rot_cmd._rotate_column(RotationProbe._meta.db_table, "id", "secret")
                           except BaseException as exc:
                               rot_errs.append(exc)
                           finally:
@@ -1294,19 +1670,30 @@ jobs:
                               while time.monotonic() < deadline and t.is_alive():
                                   with connection.cursor() as mcur:
                                       mcur.execute(
-                                          "SELECT COUNT(*) FROM pg_locks "
-                                          "WHERE NOT granted "
-                                          "AND locktype IN ('transactionid', 'tuple')"
+                                          "SELECT COUNT(*) FROM pg_locks l "
+                                          "JOIN pg_stat_activity a ON a.pid = l.pid "
+                                          "WHERE NOT l.granted "
+                                          "AND l.locktype IN ('transactionid', 'tuple') "
+                                          "AND a.pid <> pg_backend_pid() "
+                                          "AND a.datname = current_database() "
+                                          "AND a.query LIKE %s "
+                                          "AND a.query LIKE %s "
+                                          "AND a.query LIKE %s",
+                                          [
+                                              f"%{RotationProbe._meta.db_table}%",
+                                              '%"secret"%',
+                                              "%FOR UPDATE%",
+                                          ],
                                       )
                                       if mcur.fetchone()[0] > 0:
                                           blocked = True
                                           break
                                   time.sleep(0.05)
-                              assert blocked, f"rotate_encryption_keys did not wait on row lock for id={target_id}"
+                              assert blocked, f"_rotate_column(secret) did not wait on row lock for id={target_id}"
                               writer_conn.commit()
                               t.join(timeout=15)
-                          assert not t.is_alive(), "rotate_encryption_keys thread hung"
-                          assert not rot_errs, f"rotate_encryption_keys error: {rot_errs}"
+                          assert not t.is_alive(), "_rotate_column thread hung"
+                          assert not rot_errs, f"_rotate_column error: {rot_errs}"
                       finally:
                           writer_conn.close()
 
@@ -1334,6 +1721,12 @@ jobs:
                           [r_clr.id],
                       )
                       assert cur.fetchone()[0] is None
+                  with connection.cursor() as cur:
+                      cur.execute(
+                          f"SELECT secret FROM {RotationProbe._meta.db_table} WHERE id = %s",
+                          [r_upd.id],
+                      )
+                      assert f2_c.decrypt(cur.fetchone()[0].encode("utf-8")) == b"new-secret"
 
                   # Verify FOR UPDATE + CAS SQL shape and rowcount == 0 skips counting
                   RotationProbe.objects.all().delete()
@@ -1347,9 +1740,6 @@ jobs:
                       "UPDATE " in s and 'AND "SECRET" =' in s for s in rot_sqls
                   ), rot_sqls
 
-                  rot_cmd = importlib.import_module(
-                      "apps.core.management.commands.rotate_encryption_keys"
-                  ).Command()
                   orig_cur_cm = connection.cursor
 
                   class _ZeroRowcountCursor:
@@ -1387,7 +1777,7 @@ jobs:
                   with connection.schema_editor() as editor:
                       editor.delete_model(RotationProbe)
               print(
-                  "OK: rotate_encryption_keys (505 rows, NULL/'', timestamp, corrupt, FOR UPDATE/CAS) passed"
+                  "OK: rotate_encryption_keys (505 rows, batch2-rollback, NULL/'', timestamp, corrupt, secret-EPQ/CAS) passed"
               )
 
               # 12. seed_openlims & bootstrap_db static + fail-fast checks
@@ -1639,21 +2029,24 @@ jobs:
               (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?eyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*(?:\r?\n[ \t]*)?)(?:basic|bearer|token)(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+={0,2}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[ \t]*[A-Za-z0-9_.-]+={0,2})(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?!["']?\[REDACTED\]["']?[ \t]*(?:\r?\n|\Z))(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"""), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*(?:\r?\n[ \t]*)?)(?:basic|bearer|token)(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+={0,2}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[ \t]*[A-Za-z0-9_.-]+={0,2})(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?![^\S\r\n])(?!\[REDACTED\][^\S\r\n]*(?:\r?\n(?![ \t])|\Z)|["']\[REDACTED\]["'][^\S\r\n]*(?:[,});\]]|\r?\n(?![ \t])|\Z))[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"""), r"\1[REDACTED]"),
               (re.compile(r"""(?i)(x-access-token(?::|%3a|[ \t]+)[ \t]*)[^\s@&"']+"""), r"\1[REDACTED]"),
               (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?:(?!postgres(?:ql)?://)[^\s"'@/?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'@])+)(@(?:(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?|/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
               (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\r\n"'@,;\t]){1,256})(@(?:(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?|/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)|/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
           ]:
               text = rx.sub(repl, text)
 
@@ -1780,21 +2173,24 @@ jobs:
               (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?eyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*(?:\r?\n[ \t]*)?)(?:basic|bearer|token)(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+={0,2}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[ \t]*[A-Za-z0-9_.-]+={0,2})(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?!["']?\[REDACTED\]["']?[ \t]*(?:\r?\n|\Z))(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"""), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[^\S\r\n]*:|["'][A-Za-z0-9_.-]+["'][^\S\r\n]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*(?:\r?\n[ \t]*)?)(?:basic|bearer|token)(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+={0,2}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[ \t]*[A-Za-z0-9_.-]+={0,2})(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization[^\S\r\n]*:[^\S\r\n]*)(?![^\S\r\n])(?!\[REDACTED\][^\S\r\n]*(?:\r?\n(?![ \t])|\Z)|["']\[REDACTED\]["'][^\S\r\n]*(?:[,});\]]|\r?\n(?![ \t])|\Z))[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"""), r"\1[REDACTED]"),
               (re.compile(r"""(?i)(x-access-token(?::|%3a|[ \t]+)[ \t]*)[^\s@&"']+"""), r"\1[REDACTED]"),
               (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?:(?!postgres(?:ql)?://)[^\s"'@/?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'@])+)(@(?:(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?|/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
               (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\r\n"'@,;\t]){1,256})(@(?:(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?|/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)|/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
           ]:
               text = rx.sub(repl, text)
 
