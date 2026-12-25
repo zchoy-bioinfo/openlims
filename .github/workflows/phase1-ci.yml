@@ -1188,19 +1188,6 @@ jobs:
               for leak in ("m1", "m2", "m3", "m4", "m5", "m6", "m7"):
                   assert leak not in mixed_ser, mixed_ser
 
-              red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "A"})
-              red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "B"})
-              assert red_mod.redact_audit_changes({"trace": ""})["trace"] == "AB"
-              red_mod.register_webhook_sanitizer(lambda p: {**p, "wh": True})
-              red_mod.register_mcp_sanitizer(lambda p: {**p, "mcp": True})
-              assert red_mod.sanitize_webhook_payload({"password": "x"}) == {
-                  "password": "[REDACTED]",
-                  "wh": True,
-              }
-              assert red_mod.sanitize_mcp_payload({"client_secret": "x"}) == {
-                  "client_secret": "[REDACTED]",
-                  "mcp": True,
-              }
               # r3 regressions: binary DAG depth 25 budget, PAẞWORD, bytes keys,
               # CollidingStr, custom __deepcopy__ errors, Mapping TypeError message
               dag_node = ["leaf"]
@@ -1254,6 +1241,19 @@ jobs:
               else:
                   raise AssertionError("Expected TypeError for non-Mapping changes")
 
+              red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "A"})
+              red_mod.register_audit_redactor(lambda d: {**d, "trace": d.get("trace", "") + "B"})
+              assert red_mod.redact_audit_changes({"trace": ""})["trace"] == "AB"
+              red_mod.register_webhook_sanitizer(lambda p: {**p, "wh": True})
+              red_mod.register_mcp_sanitizer(lambda p: {**p, "mcp": True})
+              assert red_mod.sanitize_webhook_payload({"password": "x"}) == {
+                  "password": "[REDACTED]",
+                  "wh": True,
+              }
+              assert red_mod.sanitize_mcp_payload({"client_secret": "x"}) == {
+                  "client_secret": "[REDACTED]",
+                  "mcp": True,
+              }
               print("OK: redaction.py scrubbing, cycles/depth/DAG-budget/Mappings/case/bytes, FIFO hooks passed")
 
               # 10. cleanup_orphan_files (missing root, dry-run, --delete, 24h boundary, ref model)
