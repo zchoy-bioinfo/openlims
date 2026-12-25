@@ -221,6 +221,104 @@ jobs:
           dump_info("allauth.mfa.app_settings", lambda: [a for a in dir(importlib.import_module("allauth.mfa.app_settings")) if a.isupper()])
           dump_info("allauth.mfa.models.Authenticator.Type", lambda: list(importlib.import_module("allauth.mfa.models").Authenticator.Type))
           dump_info("django.allauth site check in list_apps", lambda: inspect.getsource(importlib.import_module("allauth.socialaccount.models").SocialAppManager))
+
+          # M3 pre-check: allauth 65.23.3 social, MFA, OIDC, app_settings, and M4 reauthentication internals
+          for _method in (
+              "pre_social_login",
+              "populate_user",
+              "save_user",
+              "is_auto_signup_allowed",
+              "is_email_verified",
+              "new_user",
+              "authenticate_by_email",
+              "can_authenticate_by_email",
+          ):
+              dump_source(
+                  f"DefaultSocialAccountAdapter.{_method}",
+                  lambda m=_method: getattr(
+                      importlib.import_module("allauth.socialaccount.adapter").DefaultSocialAccountAdapter,
+                      m,
+                  ),
+              )
+
+          dump_source(
+              "DefaultAccountAdapter.respond_user_inactive",
+              lambda: importlib.import_module("allauth.account.adapter").DefaultAccountAdapter.respond_user_inactive,
+          )
+          dump_source(
+              "DefaultMFAAdapter.is_mfa_enabled",
+              lambda: importlib.import_module("allauth.mfa.adapter").DefaultMFAAdapter.is_mfa_enabled,
+          )
+          dump_source(
+              "allauth.mfa.adapter.DefaultMFAAdapter",
+              lambda: importlib.import_module("allauth.mfa.adapter").DefaultMFAAdapter,
+          )
+          dump_source(
+              "allauth.socialaccount.providers.openid_connect.provider",
+              lambda: importlib.import_module("allauth.socialaccount.providers.openid_connect.provider"),
+          )
+          dump_source(
+              "allauth.socialaccount.providers.openid_connect.views",
+              lambda: importlib.import_module("allauth.socialaccount.providers.openid_connect.views"),
+          )
+          dump_source(
+              "allauth.socialaccount.internal.flows.login",
+              lambda: importlib.import_module("allauth.socialaccount.internal.flows.login"),
+          )
+          dump_source(
+              "allauth.socialaccount.app_settings",
+              lambda: importlib.import_module("allauth.socialaccount.app_settings"),
+          )
+          dump_source(
+              "allauth.mfa.app_settings",
+              lambda: importlib.import_module("allauth.mfa.app_settings"),
+          )
+          dump_info(
+              "allauth.socialaccount.app_settings resolved defaults",
+              lambda: "\n".join(
+                  f"{name}={getattr(importlib.import_module('allauth.socialaccount.app_settings'), name)!r}"
+                  for name in (
+                      "AUTO_SIGNUP",
+                      "EMAIL_REQUIRED",
+                      "EMAIL_VERIFICATION",
+                      "EMAIL_AUTHENTICATION",
+                      "EMAIL_AUTHENTICATION_AUTO_CONNECT",
+                      "LOGIN_ON_GET",
+                      "STORE_TOKENS",
+                      "ONLY",
+                  )
+              ),
+          )
+          dump_info(
+              "allauth.mfa.app_settings resolved defaults",
+              lambda: "\n".join(
+                  f"{name}={getattr(importlib.import_module('allauth.mfa.app_settings'), name)!r}"
+                  for name in (
+                      "SUPPORTED_TYPES",
+                      "TOTP_PERIOD",
+                      "TOTP_TOLERANCE",
+                      "TOTP_DIGITS",
+                      "RECOVERY_CODE_COUNT",
+                  )
+              ),
+          )
+          dump_source(
+              "allauth.account.internal.flows.reauthentication",
+              lambda: importlib.import_module("allauth.account.internal.flows.reauthentication"),
+          )
+          dump_info(
+              "allauth.mfa.internal.flows modules",
+              lambda: [
+                  m.name
+                  for m in __import__("pkgutil").iter_modules(
+                      importlib.import_module("allauth.mfa.internal.flows").__path__
+                  )
+              ],
+          )
+          dump_source(
+              "allauth.account.internal.flows.signup.is_open_for_signup",
+              lambda: importlib.import_module("allauth.account.internal.flows.signup"),
+          )
           PY
 
       - name: Verify openlims.settings modules and edge-case validation
