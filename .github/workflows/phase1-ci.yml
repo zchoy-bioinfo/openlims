@@ -3097,7 +3097,10 @@ jobs:
                           race_results.append("ok")
                   except ValidationError:
                       with race_lock:
-                          race_results.append("blocked")
+                          race_results.append("blocked_last_admin")
+                  except PermissionDenied:
+                      with race_lock:
+                          race_results.append("blocked_inactive_actor")
                   except BaseException as exc:
                       with race_lock:
                           race_results.append(exc)
@@ -3113,9 +3116,20 @@ jobs:
               assert all(isinstance(r, str) for r in race_results), (
                   f"Unexpected race exceptions: {race_results!r}"
               )
-              assert sorted(race_results) == ["blocked", "ok"], f"Unexpected race results: {race_results}"
+              assert race_results.count("ok") == 1 and len(race_results) == 2, (
+                  f"Unexpected race results: {race_results}"
+              )
+              assert any(r in ("blocked_last_admin", "blocked_inactive_actor") for r in race_results), (
+                  f"Unexpected race results: {race_results}"
+              )
               assert User.objects.filter(is_active=True, roles__is_superadmin=True).distinct().count() == 1
               winner_admin = User.objects.filter(is_active=True, roles__is_superadmin=True).first()
+              try:
+                  update_user_account(winner_admin, winner_admin, is_active=False, reason="sole admin")
+              except ValidationError:
+                  pass
+              else:
+                  raise AssertionError("Expected ValidationError deactivating sole active admin")
               for bad_active in (0, "", [], "false"):
                   try:
                       update_user_account(winner_admin, winner_admin, is_active=bad_active, reason="bypass")
