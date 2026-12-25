@@ -2209,6 +2209,9 @@ jobs:
                   assert raw_ct.startswith("gAAAAA") and raw_ct != "initial-idp-secret-value"
               print("OK: rotate_encryption_keys (505 bulk Users + raw 9-col SSO + double-rotate no-wrap)")
 
+              # Activate rotated key2 for remaining checks against the rotated rows.
+              settings.OPENLIMS_ENCRYPTION_KEYS = [key2, key1]
+
               # 6. Email-only User manager & create_superuser/seed_openlims ordering
               assert User.username is None
               assert User.USERNAME_FIELD == "email"
