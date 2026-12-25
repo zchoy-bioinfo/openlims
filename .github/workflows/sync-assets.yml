@@ -20,6 +20,7 @@ jobs:
           TARGET_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          export LC_ALL=C
           if [ "$REF_TYPE" != "branch" ]; then
             echo "ERROR: sync-assets.yml must be dispatched on a branch (got ref_type=$REF_TYPE)." >&2
             exit 1

@@ -350,22 +350,27 @@ jobs:
           db_url = os.environ.get("DATABASE_URL", "")
           if db_url and db_url.strip():
               raw_pws = []
+              db_url_s = db_url.strip()
+              db_head = re.split(r"[?#]", db_url_s, maxsplit=1)[0]
               m_db = re.match(
-                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:(.+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#]|$)""",
-                  db_url.strip(),
+                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:([^/@\r\n]+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/|$)""",
+                  db_head,
+              ) or re.match(
+                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:([^\r\n]+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:/[^@]*)?$""",
+                  db_head,
               )
               if m_db:
                   raw_pws.append(m_db.group(1))
               else:
                   try:
-                      pw = urlsplit(db_url.strip()).password
+                      pw = urlsplit(db_url_s).password
                       if pw:
                           raw_pws.append(pw)
                   except ValueError:
                       pass
               for pw in raw_pws:
                   for cand in (pw, unquote(pw), quote(pw, safe="")):
-                      if cand and cand.strip() and len(cand) >= 1 and cand != "openlims":
+                      if cand and cand.strip() and len(cand) >= 3 and cand != "openlims":
                           literals.append(cand)
           if os.path.isfile(secret_file):
               with open(secret_file, "r", encoding="utf-8") as sf:
@@ -381,17 +386,22 @@ jobs:
               (re.compile(r"(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
-              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.\r?\n[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:(?:[ \t]*|[ \t]*\r?\n[ \t]*))(?:basic|bearer|token)(?:[ \t]+|[ \t]*\r?\n[ \t]*)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[A-Za-z0-9_.-]+={0,2}(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?eyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*(?:\r?\n[ \t]*)?)(?:basic|bearer|token)(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+={0,2}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[ \t]*[A-Za-z0-9_.-]+={0,2})(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?!["']?\[REDACTED\]["']?[ \t]*(?:\r?\n|\Z))(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"""), r"\1[REDACTED]"),
               (re.compile(r"""(?i)(x-access-token(?::|%3a|[ \t]+)[ \t]*)[^\s@&"']+"""), r"\1[REDACTED]"),
-              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)([^\s"']+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][^\s"']*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?:(?!postgres(?:ql)?://)[^\s"'@/?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
           ]:
               text = rx.sub(repl, text)
 
@@ -434,12 +444,20 @@ jobs:
             echo "No CI log artifact found; skipping publish."
             exit 0
           fi
+          LOG_WORK=""
+          ERR_FILE=""
+          ERR_SCRUB=""
+          ASKPASS=""
+          SCRUBBED_IN=""
+          cleanup() {
+            rm -rf ${LOG_WORK:+"$LOG_WORK"} ${ERR_FILE:+"$ERR_FILE"} ${ERR_SCRUB:+"$ERR_SCRUB"} ${ASKPASS:+"$ASKPASS"} ${SCRUBBED_IN:+"$SCRUBBED_IN"} /tmp/ci-logs-in
+          }
+          trap cleanup EXIT INT TERM
           LOG_WORK="$(mktemp -d)"
           ERR_FILE="$(mktemp)"
           ERR_SCRUB="$(mktemp)"
           ASKPASS="$(mktemp)"
           SCRUBBED_IN="$(mktemp)"
-          trap 'rm -rf "$LOG_WORK" "$ERR_FILE" "$ERR_SCRUB" "$ASKPASS" "$SCRUBBED_IN" /tmp/ci-logs-in' EXIT
 
           scrub_file() {
             python - "$1" "$2" <<'PY'
@@ -477,22 +495,27 @@ jobs:
           db_url = os.environ.get("DATABASE_URL", "")
           if db_url and db_url.strip():
               raw_pws = []
+              db_url_s = db_url.strip()
+              db_head = re.split(r"[?#]", db_url_s, maxsplit=1)[0]
               m_db = re.match(
-                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:(.+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#]|$)""",
-                  db_url.strip(),
+                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:([^/@\r\n]+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/|$)""",
+                  db_head,
+              ) or re.match(
+                  r"""(?i)^postgres(?:ql)?://[^:/@\s]+:([^\r\n]+)@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:/[^@]*)?$""",
+                  db_head,
               )
               if m_db:
                   raw_pws.append(m_db.group(1))
               else:
                   try:
-                      pw = urlsplit(db_url.strip()).password
+                      pw = urlsplit(db_url_s).password
                       if pw:
                           raw_pws.append(pw)
                   except ValueError:
                       pass
               for pw in raw_pws:
                   for cand in (pw, unquote(pw), quote(pw, safe="")):
-                      if cand and cand.strip() and len(cand) >= 1 and cand != "openlims":
+                      if cand and cand.strip() and len(cand) >= 3 and cand != "openlims":
                           literals.append(cand)
           for secret in sorted(set(literals), key=len, reverse=True):
               text = text.replace(secret, "[REDACTED]")
@@ -502,17 +525,22 @@ jobs:
               (re.compile(r"(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"github_pat_[A-Za-z0-9_]+"), "[REDACTED]"),
               (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
-              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.\r?\n[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
-              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\.|(?!(?P=q))[^\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:(?:[ \t]*|[ \t]*\r?\n[ \t]*))(?:basic|bearer|token)(?:[ \t]+|[ \t]*\r?\n[ \t]*)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[A-Za-z0-9_.-]+={0,2}(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?eyJ[A-Za-z0-9_-]{8,}\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])+?(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n(?:(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?\r?\n){0,3}(?![ \t]*(?:["']?(?:proxy-)?authorization["']?[ \t]*:|["'][A-Za-z0-9_.-]+["'][ \t]*:|\{[ \t]*["']))(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*(?P=q)"""), r"\1\g<q>[REDACTED]\g<q>"),
+              (re.compile(r"""(?i)(["'](?:proxy-)?authorization["'][ \t]*:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?P<q>["'])(?:\\[^\r\n]|(?!(?P=q))[^\\\r\n])*\\?(?=\r?\n|\Z)"""), r"\1\g<q>[REDACTED]"),
+              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*(?:\r?\n[ \t]*)?)(?:basic|bearer|token)(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+\.(?:\r?\n[ \t]*)?[A-Za-z0-9_-]+={0,2}|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\r?\n[ \t]*[A-Za-z0-9_.-]+={0,2})(?=[ \t]*(?:\r?\n|\Z))(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]*(?:basic|bearer|token|digest)[ \t]*(?:[^\r\n]+|\r?\n[ \t]*[^\r\n]+)(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)\r?\n[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:basic|bearer|token|digest)[ \t]*\r?\n[ \t]*[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
               (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)digest[ \t]+[^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
-              (re.compile(r"(?i)((?:proxy-)?authorization:[ \t]*)(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"), r"\1[REDACTED]"),
+              (re.compile(r"""(?i)((?:proxy-)?authorization:[ \t]*)(?!["']?\[REDACTED\]["']?[ \t]*(?:\r?\n|\Z))(?:(?:basic|bearer|token)[ \t]+)?[^\s\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*"""), r"\1[REDACTED]"),
               (re.compile(r"""(?i)(x-access-token(?::|%3a|[ \t]+)[ \t]*)[^\s@&"']+"""), r"\1[REDACTED]"),
-              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)([^\s"']+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][^\s"']*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?:(?!postgres(?:ql)?://)[^\s"'@/?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+):\d+(?:/(?:(?!postgres(?:ql)?://)[^\s"'?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
+              (re.compile(r"""(?i)(postgres(?:ql)?://[^:/@\s"']+:)((?!\[REDACTED\]@)(?:(?!postgres(?:ql)?://)[^\s"'?#])+)(@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:/(?:(?!postgres(?:ql)?://)[^\s"'@?#])*)?(?:[?#](?:(?!postgres(?:ql)?://)[^\s"'])*)?)"""), r"\1[REDACTED]\3"),
           ]:
               text = rx.sub(repl, text)
 
@@ -555,7 +583,7 @@ jobs:
               : > "$ERR_FILE"
               set +e
               GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 \
-                git -C "$ATTEMPT_WORK" -c credential.helper= fetch --depth=1 origin ci-logs \
+                git -C "$ATTEMPT_WORK" -c credential.helper= fetch --depth=1 origin refs/heads/ci-logs \
                 >"$ERR_FILE" 2>&1
               FETCH_RC=$?
               set -e
@@ -620,13 +648,16 @@ jobs:
               break
             fi
             LAST_MSG="$(tail -n 10 "$ERR_SCRUB" | tr '\r\n' '  ')"
-            echo "ci-logs push conflict on attempt ${attempt} (exit ${PUSH_RC}); retrying..." >&2
+            echo "ci-logs push failed on attempt ${attempt} (exit ${PUSH_RC}); retrying..." >&2
             rm -rf "$ATTEMPT_WORK"
             if [ "$attempt" -lt 3 ]; then
               sleep 2
             fi
           done
           if [ "$PUSHED" -ne 1 ]; then
-            echo "::error::ci-logs publish failed after 3 attempts: ${LAST_MSG}"
+            ESCAPED_MSG="${LAST_MSG//%/%25}"
+            ESCAPED_MSG="${ESCAPED_MSG//$'\r'/%0D}"
+            ESCAPED_MSG="${ESCAPED_MSG//$'\n'/%0A}"
+            echo "::error::ci-logs publish failed after 3 attempts: ${ESCAPED_MSG}"
             exit 1
           fi
