@@ -1,0 +1,423 @@
+=== PHASE 1 CI RUN 51812113002 (scope=m3-accounts, sha=9353d5c2c3e5e081ec134435bc2636d17eced071) ===
+Requirement already satisfied: pip in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (26.3.1)
+Obtaining file:///home/runner/work/openlims/openlims
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Checking if build backend supports build_editable: started
+  Checking if build backend supports build_editable: finished with status 'done'
+  Getting requirements to build editable: started
+  Getting requirements to build editable: finished with status 'done'
+  /tmp/pip-build-env-4cb4sx6n/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  !!
+  
+          ********************************************************************************
+          Please use a simple string containing a SPDX expression for `project.license`. You can also use `project.license-files`. (Both options available on setuptools>=77.0.0).
+  
+          By 2027-Feb-18, you need to update your project and remove deprecated calls
+          or your builds will no longer be supported.
+  
+          See https://packaging.python.org/en/latest/guides/writing-pyproject-toml/#license for details.
+          ********************************************************************************
+  
+  !!
+    corresp(dist, value, root_dir)
+  Preparing editable metadata (pyproject.toml): started
+  Preparing editable metadata (pyproject.toml): finished with status 'done'
+  /tmp/pip-build-env-4cb4sx6n/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  !!
+  
+          ********************************************************************************
+          Please use a simple string containing a SPDX expression for `project.license`. You can also use `project.license-files`. (Both options available on setuptools>=77.0.0).
+  
+          By 2027-Feb-18, you need to update your project and remove deprecated calls
+          or your builds will no longer be supported.
+  
+          See https://packaging.python.org/en/latest/guides/writing-pyproject-toml/#license for details.
+          ********************************************************************************
+  
+  !!
+    corresp(dist, value, root_dir)
+Collecting django<6.0,>=5.1 (from openlims==0.1.0)
+  Using cached django-5.2.20-py3-none-any.whl.metadata (4.1 kB)
+Collecting djangorestframework>=3.15 (from openlims==0.1.0)
+  Using cached djangorestframework-3.18.3-py3-none-any.whl.metadata (7.8 kB)
+Collecting drf-spectacular>=0.27 (from openlims==0.1.0)
+  Using cached drf_spectacular-0.30.0-py3-none-any.whl.metadata (14 kB)
+Collecting drf-spectacular-sidecar>=2024.7 (from openlims==0.1.0)
+  Using cached drf_spectacular_sidecar-2026.10.1-py3-none-any.whl.metadata (3.6 kB)
+Collecting django-filter>=24.3 (from openlims==0.1.0)
+  Using cached django_filter-26.2-py3-none-any.whl.metadata (5.2 kB)
+Collecting django-allauth>=65.0 (from django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached django_allauth-65.23.3-py3-none-any.whl.metadata (9.2 kB)
+Collecting dj-database-url>=2.2 (from openlims==0.1.0)
+  Using cached dj_database_url-3.2.0-py3-none-any.whl.metadata (16 kB)
+Collecting django-csp>=4.0 (from openlims==0.1.0)
+  Using cached django_csp-4.0-py3-none-any.whl.metadata (3.6 kB)
+Collecting psycopg>=3.2 (from psycopg[binary,pool]>=3.2->openlims==0.1.0)
+  Using cached psycopg-3.3.11-py3-none-any.whl.metadata (4.3 kB)
+Collecting filetype>=1.2 (from openlims==0.1.0)
+  Using cached filetype-1.2.0-py2.py3-none-any.whl.metadata (6.5 kB)
+Collecting cryptography>=43.0 (from openlims==0.1.0)
+  Using cached cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.5 kB)
+Collecting argon2-cffi>=23.1 (from openlims==0.1.0)
+  Using cached argon2_cffi-25.1.0-py3-none-any.whl.metadata (4.1 kB)
+Collecting whitenoise>=6.7 (from openlims==0.1.0)
+  Using cached whitenoise-6.12.0-py3-none-any.whl.metadata (3.7 kB)
+Collecting django-storages>=1.14 (from django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached django_storages-1.14.6-py3-none-any.whl.metadata (4.7 kB)
+Collecting gunicorn>=23.0 (from openlims==0.1.0)
+  Using cached gunicorn-27.0.1-py3-none-any.whl.metadata (5.6 kB)
+Collecting uvicorn>=0.32 (from openlims==0.1.0)
+  Using cached uvicorn-0.58.0-py3-none-any.whl.metadata (6.8 kB)
+Collecting uvicorn-worker>=0.2 (from openlims==0.1.0)
+  Using cached uvicorn_worker-0.4.0-py3-none-any.whl.metadata (2.6 kB)
+Collecting starlette>=0.40 (from openlims==0.1.0)
+  Using cached starlette-1.11.2-py3-none-any.whl.metadata (6.8 kB)
+Collecting httpx>=0.27 (from openlims==0.1.0)
+  Using cached httpx-0.29.0-py3-none-any.whl.metadata (7.1 kB)
+Collecting jsonschema>=4.23 (from openlims==0.1.0)
+  Using cached jsonschema-4.26.0-py3-none-any.whl.metadata (7.6 kB)
+Collecting markdown>=3.7 (from openlims==0.1.0)
+  Using cached markdown-3.11.5-py3-none-any.whl.metadata (5.1 kB)
+Collecting nh3>=0.2.18 (from openlims==0.1.0)
+  Using cached nh3-0.3.8-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.0 kB)
+Collecting packaging>=24.1 (from openlims==0.1.0)
+  Using cached packaging-26.4-py3-none-any.whl.metadata (3.5 kB)
+Collecting mcp<2.0,>=1.23 (from openlims==0.1.0)
+  Using cached mcp-1.30.0-py3-none-any.whl.metadata (9.3 kB)
+Collecting pytest>=8.3 (from openlims==0.1.0)
+  Using cached pytest-9.2.0-py3-none-any.whl.metadata (7.9 kB)
+Collecting pytest-django>=4.9 (from openlims==0.1.0)
+  Using cached pytest_django-4.14.0-py3-none-any.whl.metadata (8.1 kB)
+Collecting pytest-asyncio>=0.24 (from openlims==0.1.0)
+  Using cached pytest_asyncio-1.5.0-py3-none-any.whl.metadata (4.4 kB)
+Collecting factory-boy>=3.3 (from openlims==0.1.0)
+  Using cached factory_boy-3.3.3-py2.py3-none-any.whl.metadata (15 kB)
+Collecting ruff>=0.7 (from openlims==0.1.0)
+  Using cached ruff-0.17.8-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (20 kB)
+Collecting asgiref>=3.8.1 (from django<6.0,>=5.1->openlims==0.1.0)
+  Using cached asgiref-3.14.0-py3-none-any.whl.metadata (13 kB)
+Collecting sqlparse>=0.3.1 (from django<6.0,>=5.1->openlims==0.1.0)
+  Using cached sqlparse-0.6.1-py3-none-any.whl.metadata (6.9 kB)
+Collecting anyio>=4.5 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+Collecting httpx-sse>=0.4 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached httpx_sse-0.4.3-py3-none-any.whl.metadata (9.7 kB)
+Collecting pydantic-settings>=2.5.2 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached pydantic_settings-2.16.4-py3-none-any.whl.metadata (4.0 kB)
+Collecting pydantic<3.0.0,>=2.11.0 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached pydantic-2.14.4-py3-none-any.whl.metadata (143 kB)
+Collecting pyjwt>=2.10.1 (from pyjwt[crypto]>=2.10.1->mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached pyjwt-2.15.1-py3-none-any.whl.metadata (3.5 kB)
+Collecting python-multipart>=0.0.9 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached python_multipart-0.0.37-py3-none-any.whl.metadata (6.5 kB)
+Collecting sse-starlette>=1.6.1 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Downloading sse_starlette-4.0.2-py3-none-any.whl.metadata (21 kB)
+Collecting typing-extensions>=4.9.0 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+Collecting typing-inspection>=0.4.1 (from mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+Collecting certifi (from httpx>=0.27->openlims==0.1.0)
+  Using cached certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+Collecting httpcore==1.* (from httpx>=0.27->openlims==0.1.0)
+  Using cached httpcore-1.0.9-py3-none-any.whl.metadata (21 kB)
+Collecting idna (from httpx>=0.27->openlims==0.1.0)
+  Using cached idna-3.22-py3-none-any.whl.metadata (7.2 kB)
+Collecting h11>=0.16 (from httpcore==1.*->httpx>=0.27->openlims==0.1.0)
+  Using cached h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+Collecting annotated-types>=0.6.0 (from pydantic<3.0.0,>=2.11.0->mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+Collecting pydantic-core==2.50.5 (from pydantic<3.0.0,>=2.11.0->mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.6 kB)
+Collecting argon2-cffi-bindings (from argon2-cffi>=23.1->openlims==0.1.0)
+  Using cached argon2_cffi_bindings-26.2.0-cp310-abi3-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl.metadata (7.6 kB)
+Collecting cffi>=2.0.0 (from cryptography>=43.0->openlims==0.1.0)
+  Using cached cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.5 kB)
+Collecting pycparser (from cffi>=2.0.0->cryptography>=43.0->openlims==0.1.0)
+  Using cached pycparser-3.12-py3-none-any.whl.metadata (9.7 kB)
+Collecting qrcode<9,>=7.0.0 (from django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached qrcode-8.3.1-py3-none-any.whl.metadata (26 kB)
+Collecting fido2<3,>=1.1.2 (from django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached fido2-2.3.0-py3-none-any.whl.metadata (7.3 kB)
+Collecting oauthlib<5,>=4.0.1 (from django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached oauthlib-4.0.1-py3-none-any.whl.metadata (8.6 kB)
+Collecting requests<3,>=2.0.0 (from django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached requests-2.34.2-py3-none-any.whl.metadata (4.8 kB)
+Collecting charset_normalizer<4,>=2 (from requests<3,>=2.0.0->django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+Collecting urllib3<3,>=1.26 (from requests<3,>=2.0.0->django-allauth[mfa,socialaccount]>=65.0->openlims==0.1.0)
+  Using cached urllib3-2.8.1-py3-none-any.whl.metadata (6.9 kB)
+Collecting google-cloud-storage>=1.36.1 (from django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached google_cloud_storage-3.18.2-py3-none-any.whl.metadata (14 kB)
+Collecting uritemplate>=2.0.0 (from drf-spectacular>=0.27->openlims==0.1.0)
+  Using cached uritemplate-4.2.0-py3-none-any.whl.metadata (2.6 kB)
+Collecting PyYAML>=5.1 (from drf-spectacular>=0.27->openlims==0.1.0)
+  Using cached pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+Collecting inflection>=0.3.1 (from drf-spectacular>=0.27->openlims==0.1.0)
+  Using cached inflection-0.6.1-py3-none-any.whl.metadata (2.0 kB)
+Collecting Faker>=0.7.0 (from factory-boy>=3.3->openlims==0.1.0)
+  Using cached faker-40.83.0-py3-none-any.whl.metadata (16 kB)
+Collecting google-auth<3.0.0,>=2.26.1 (from google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached google_auth-2.63.7-py3-none-any.whl.metadata (6.3 kB)
+Collecting google-api-core<3.0.0,>=2.27.0 (from google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached google_api_core-2.46.2-py3-none-any.whl.metadata (3.2 kB)
+Collecting google-cloud-core<3.0.0,>=2.4.2 (from google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached google_cloud_core-2.9.2-py3-none-any.whl.metadata (3.2 kB)
+Collecting google-resumable-media<3.0.0,>=2.7.2 (from google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached google_resumable_media-2.11.1-py3-none-any.whl.metadata (2.6 kB)
+Collecting google-crc32c<2.0.0,>=1.6.0 (from google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached google_crc32c-1.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.2 kB)
+Collecting googleapis-common-protos<2.0.0,>=1.69.2 (from google-api-core<3.0.0,>=2.27.0->google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached googleapis_common_protos-1.76.0-py3-none-any.whl.metadata (8.5 kB)
+Collecting protobuf<8.0.0,>=6.33.5 (from google-api-core<3.0.0,>=2.27.0->google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached protobuf-7.37.1-cp310-abi3-manylinux2014_x86_64.whl.metadata (587 bytes)
+Collecting proto-plus<2.0.0,>=1.26.1 (from google-api-core<3.0.0,>=2.27.0->google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached proto_plus-1.29.0-py3-none-any.whl.metadata (2.2 kB)
+Collecting opentelemetry-api<2.0.0,>=1.44.0 (from google-api-core<3.0.0,>=2.27.0->google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached opentelemetry_api-1.46.2-py3-none-any.whl.metadata (1.5 kB)
+Collecting pyasn1-modules>=0.2.1 (from google-auth<3.0.0,>=2.26.1->google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached pyasn1_modules-0.4.2-py3-none-any.whl.metadata (3.5 kB)
+Collecting attrs>=22.2.0 (from jsonschema>=4.23->openlims==0.1.0)
+  Using cached attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+Collecting jsonschema-specifications>=2023.03.6 (from jsonschema>=4.23->openlims==0.1.0)
+  Using cached jsonschema_specifications-2025.9.1-py3-none-any.whl.metadata (2.9 kB)
+Collecting referencing>=0.28.4 (from jsonschema>=4.23->openlims==0.1.0)
+  Using cached referencing-0.37.0-py3-none-any.whl.metadata (2.8 kB)
+Collecting rpds-py>=0.25.0 (from jsonschema>=4.23->openlims==0.1.0)
+  Using cached rpds_py-2026.12.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (4.1 kB)
+Collecting psycopg-binary==3.3.11 (from psycopg[binary,pool]>=3.2->openlims==0.1.0)
+  Using cached psycopg_binary-3.3.11-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.7 kB)
+Collecting psycopg-pool (from psycopg[binary,pool]>=3.2->openlims==0.1.0)
+  Using cached psycopg_pool-3.3.4-py3-none-any.whl.metadata (2.8 kB)
+Collecting pyasn1<0.7.0,>=0.6.1 (from pyasn1-modules>=0.2.1->google-auth<3.0.0,>=2.26.1->google-cloud-storage>=1.36.1->django-storages[google]>=1.14->openlims==0.1.0)
+  Using cached pyasn1-0.6.5-py3-none-any.whl.metadata (8.4 kB)
+Collecting python-dotenv>=1.2.2 (from pydantic-settings>=2.5.2->mcp<2.0,>=1.23->openlims==0.1.0)
+  Using cached python_dotenv-1.2.4-py3-none-any.whl.metadata (29 kB)
+Collecting iniconfig>=2 (from pytest>=8.3->openlims==0.1.0)
+  Using cached iniconfig-2.3.1-py3-none-any.whl.metadata (2.8 kB)
+Collecting pluggy<2,>=1.6 (from pytest>=8.3->openlims==0.1.0)
+  Using cached pluggy-1.7.0-py3-none-any.whl.metadata (5.0 kB)
+Collecting pygments>=2.15 (from pytest>=8.3->openlims==0.1.0)
+  Using cached pygments-2.21.1-py3-none-any.whl.metadata (2.5 kB)
+Collecting click>=7.0 (from uvicorn>=0.32->openlims==0.1.0)
+  Using cached click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+Using cached django-5.2.20-py3-none-any.whl (8.3 MB)
+Using cached mcp-1.30.0-py3-none-any.whl (234 kB)
+Using cached httpx-0.29.0-py3-none-any.whl (73 kB)
+Using cached httpcore-1.0.9-py3-none-any.whl (78 kB)
+Using cached pydantic-2.14.4-py3-none-any.whl (494 kB)
+Using cached pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+Using cached annotated_types-0.8.0-py3-none-any.whl (13 kB)
+Using cached anyio-4.16.0-py3-none-any.whl (134 kB)
+Using cached argon2_cffi-25.1.0-py3-none-any.whl (14 kB)
+Using cached asgiref-3.14.0-py3-none-any.whl (28 kB)
+Using cached cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl (4.9 MB)
+Using cached cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (221 kB)
+Using cached dj_database_url-3.2.0-py3-none-any.whl (11 kB)
+Using cached django_allauth-65.23.3-py3-none-any.whl (2.1 MB)
+Using cached fido2-2.3.0-py3-none-any.whl (242 kB)
+Using cached oauthlib-4.0.1-py3-none-any.whl (161 kB)
+Using cached pyjwt-2.15.1-py3-none-any.whl (33 kB)
+Using cached qrcode-8.3.1-py3-none-any.whl (68 kB)
+Using cached requests-2.34.2-py3-none-any.whl (73 kB)
+Using cached charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (257 kB)
+Using cached idna-3.22-py3-none-any.whl (70 kB)
+Using cached urllib3-2.8.1-py3-none-any.whl (137 kB)
+Using cached certifi-2026.11.20-py3-none-any.whl (127 kB)
+Using cached django_csp-4.0-py3-none-any.whl (25 kB)
+Using cached django_filter-26.2-py3-none-any.whl (94 kB)
+Using cached django_storages-1.14.6-py3-none-any.whl (33 kB)
+Using cached djangorestframework-3.18.3-py3-none-any.whl (903 kB)
+Using cached drf_spectacular-0.30.0-py3-none-any.whl (111 kB)
+Using cached drf_spectacular_sidecar-2026.10.1-py3-none-any.whl (2.7 MB)
+Using cached factory_boy-3.3.3-py2.py3-none-any.whl (37 kB)
+Using cached faker-40.83.0-py3-none-any.whl (2.1 MB)
+Using cached filetype-1.2.0-py2.py3-none-any.whl (19 kB)
+Using cached google_cloud_storage-3.18.2-py3-none-any.whl (350 kB)
+Using cached google_api_core-2.46.2-py3-none-any.whl (235 kB)
+Using cached google_auth-2.63.7-py3-none-any.whl (283 kB)
+Using cached google_cloud_core-2.9.2-py3-none-any.whl (36 kB)
+Using cached google_crc32c-1.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (38 kB)
+Using cached google_resumable_media-2.11.1-py3-none-any.whl (81 kB)
+Using cached googleapis_common_protos-1.76.0-py3-none-any.whl (307 kB)
+Using cached opentelemetry_api-1.46.2-py3-none-any.whl (66 kB)
+Using cached proto_plus-1.29.0-py3-none-any.whl (50 kB)
+Using cached protobuf-7.37.1-cp310-abi3-manylinux2014_x86_64.whl (360 kB)
+Using cached gunicorn-27.0.1-py3-none-any.whl (263 kB)
+Using cached h11-0.16.0-py3-none-any.whl (37 kB)
+Using cached httpx_sse-0.4.3-py3-none-any.whl (9.0 kB)
+Using cached inflection-0.6.1-py3-none-any.whl (6.3 kB)
+Using cached jsonschema-4.26.0-py3-none-any.whl (90 kB)
+Using cached attrs-26.1.0-py3-none-any.whl (67 kB)
+Using cached jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
+Using cached markdown-3.11.5-py3-none-any.whl (123 kB)
+Using cached nh3-0.3.8-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (837 kB)
+Using cached packaging-26.4-py3-none-any.whl (140 kB)
+Using cached psycopg-3.3.11-py3-none-any.whl (229 kB)
+Using cached psycopg_binary-3.3.11-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (3.9 MB)
+Using cached pyasn1_modules-0.4.2-py3-none-any.whl (181 kB)
+Using cached pyasn1-0.6.5-py3-none-any.whl (84 kB)
+Using cached pydantic_settings-2.16.4-py3-none-any.whl (85 kB)
+Using cached pytest-9.2.0-py3-none-any.whl (411 kB)
+Using cached pluggy-1.7.0-py3-none-any.whl (27 kB)
+Using cached iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+Using cached pygments-2.21.1-py3-none-any.whl (1.3 MB)
+Using cached pytest_asyncio-1.5.0-py3-none-any.whl (17 kB)
+Using cached pytest_django-4.14.0-py3-none-any.whl (27 kB)
+Using cached python_dotenv-1.2.4-py3-none-any.whl (23 kB)
+Using cached python_multipart-0.0.37-py3-none-any.whl (33 kB)
+Using cached pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (848 kB)
+Using cached referencing-0.37.0-py3-none-any.whl (26 kB)
+Using cached rpds_py-2026.12.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (370 kB)
+Using cached ruff-0.17.8-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (10.7 MB)
+Using cached sqlparse-0.6.1-py3-none-any.whl (51 kB)
+Downloading sse_starlette-4.0.2-py3-none-any.whl (24 kB)
+Using cached starlette-1.11.2-py3-none-any.whl (81 kB)
+Using cached typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+Using cached typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+Using cached uritemplate-4.2.0-py3-none-any.whl (11 kB)
+Using cached uvicorn-0.58.0-py3-none-any.whl (89 kB)
+Using cached click-8.5.1-py3-none-any.whl (126 kB)
+Using cached uvicorn_worker-0.4.0-py3-none-any.whl (5.4 kB)
+Using cached whitenoise-6.12.0-py3-none-any.whl (20 kB)
+Using cached argon2_cffi_bindings-26.2.0-cp310-abi3-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl (26 kB)
+Using cached psycopg_pool-3.3.4-py3-none-any.whl (42 kB)
+Using cached pycparser-3.12-py3-none-any.whl (62 kB)
+Building wheels for collected packages: openlims
+  Building editable for openlims (pyproject.toml): started
+  Building editable for openlims (pyproject.toml): finished with status 'done'
+  /tmp/pip-build-env-4cb4sx6n/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  !!
+  
+          ********************************************************************************
+          Please use a simple string containing a SPDX expression for `project.license`. You can also use `project.license-files`. (Both options available on setuptools>=77.0.0).
+  
+          By 2027-Feb-18, you need to update your project and remove deprecated calls
+          or your builds will no longer be supported.
+  
+          See https://packaging.python.org/en/latest/guides/writing-pyproject-toml/#license for details.
+          ********************************************************************************
+  
+  !!
+    corresp(dist, value, root_dir)
+  /tmp/pip-build-env-4cb4sx6n/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
+  !!
+  
+          ********************************************************************************
+          Please be careful with folders in your working directory with the same
+          name as your package as they may take precedence during imports.
+          ********************************************************************************
+  
+  !!
+    with strategy, WheelFile(wheel_path, "w") as wheel_obj:
+  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=c0a06a9512fd4b978cdb93f0e8303a19b79e42435da54db0ad5466e23a96790c
+  Stored in directory: /tmp/pip-ephem-wheel-cache-vd_fljnu/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
+Successfully built openlims
+Installing collected packages: filetype, whitenoise, urllib3, uritemplate, typing-extensions, sqlparse, ruff, rpds-py, qrcode, PyYAML, python-multipart, python-dotenv, pyjwt, pygments, pycparser, pyasn1, psycopg-binary, protobuf, pluggy, packaging, oauthlib, nh3, markdown, iniconfig, inflection, idna, httpx-sse, h11, gunicorn, google-crc32c, Faker, click, charset_normalizer, certifi, attrs, asgiref, annotated-types, uvicorn, typing-inspection, requests, referencing, pytest, pydantic-core, pyasn1-modules, psycopg-pool, psycopg, proto-plus, opentelemetry-api, httpcore, googleapis-common-protos, google-resumable-media, factory-boy, django, cffi, anyio, uvicorn-worker, starlette, pytest-django, pytest-asyncio, pydantic, jsonschema-specifications, httpx, drf-spectacular-sidecar, djangorestframework, django-storages, django-filter, django-csp, django-allauth, dj-database-url, cryptography, argon2-cffi-bindings, sse-starlette, pydantic-settings, jsonschema, google-auth, fido2, argon2-cffi, mcp, google-api-core, drf-spectacular, google-cloud-core, google-cloud-storage, openlims
+
+Successfully installed Faker-40.83.0 PyYAML-6.0.5 annotated-types-0.8.0 anyio-4.16.0 argon2-cffi-25.1.0 argon2-cffi-bindings-26.2.0 asgiref-3.14.0 attrs-26.1.0 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.5.3 click-8.5.1 cryptography-51.0.1 dj-database-url-3.2.0 django-5.2.20 django-allauth-65.23.3 django-csp-4.0 django-filter-26.2 django-storages-1.14.6 djangorestframework-3.18.3 drf-spectacular-0.30.0 drf-spectacular-sidecar-2026.10.1 factory-boy-3.3.3 fido2-2.3.0 filetype-1.2.0 google-api-core-2.46.2 google-auth-2.63.7 google-cloud-core-2.9.2 google-cloud-storage-3.18.2 google-crc32c-1.9.1 google-resumable-media-2.11.1 googleapis-common-protos-1.76.0 gunicorn-27.0.1 h11-0.16.0 httpcore-1.0.9 httpx-0.29.0 httpx-sse-0.4.3 idna-3.22 inflection-0.6.1 iniconfig-2.3.1 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 markdown-3.11.5 mcp-1.30.0 nh3-0.3.8 oauthlib-4.0.1 openlims-0.1.0 opentelemetry-api-1.46.2 packaging-26.4 pluggy-1.7.0 proto-plus-1.29.0 protobuf-7.37.1 psycopg-3.3.11 psycopg-binary-3.3.11 psycopg-pool-3.3.4 pyasn1-0.6.5 pyasn1-modules-0.4.2 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 pygments-2.21.1 pyjwt-2.15.1 pytest-9.2.0 pytest-asyncio-1.5.0 pytest-django-4.14.0 python-dotenv-1.2.4 python-multipart-0.0.37 qrcode-8.3.1 referencing-0.37.0 requests-2.34.2 rpds-py-2026.12.2 ruff-0.17.8 sqlparse-0.6.1 sse-starlette-4.0.2 starlette-1.11.2 typing-extensions-4.16.0 typing-inspection-0.4.5 uritemplate-4.2.0 urllib3-2.8.1 uvicorn-0.58.0 uvicorn-worker-0.4.0 whitenoise-6.12.0
+
+=== RUFF CHECK ===
+All checks passed!
+40 files already formatted
+
+=== M3 ACCOUNTS STANDALONE PG16 CHECKS ===
+System check identified no issues (0 silenced).
+No changes detected in app 'accounts'
+No changes detected in app 'core'
+OK: Django check & makemigrations --check --dry-run (accounts, core)
+Operations to perform:
+  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+  Applying accounts.0001_initial... OK
+  Applying account.0001_initial... OK
+  Applying account.0002_email_max_length... OK
+  Applying account.0003_alter_emailaddress_create_unique_verified_email... OK
+  Applying account.0004_alter_emailaddress_drop_unique_email... OK
+  Applying account.0005_emailaddress_idx_upper_email... OK
+  Applying account.0006_emailaddress_lower... OK
+  Applying account.0007_emailaddress_idx_email... OK
+  Applying account.0008_emailaddress_unique_primary_email_fixup... OK
+  Applying account.0009_emailaddress_unique_primary_email... OK
+  Applying accounts.0002_user_email_ci_uniq... OK
+  Applying admin.0001_initial... OK
+  Applying admin.0002_logentry_remove_auto_add... OK
+  Applying admin.0003_logentry_add_action_flag_choices... OK
+  Applying core.0001_initial... OK
+  Applying mfa.0001_initial... OK
+  Applying mfa.0002_authenticator_timestamps... OK
+  Applying mfa.0003_authenticator_type_uniq... OK
+  Applying sessions.0001_initial... OK
+  Applying socialaccount.0001_initial... OK
+  Applying socialaccount.0002_token_max_lengths... OK
+  Applying socialaccount.0003_extra_data_default_dict... OK
+  Applying socialaccount.0004_app_provider_id_settings... OK
+  Applying socialaccount.0005_socialtoken_nullable_app... OK
+  Applying socialaccount.0006_alter_socialaccount_extra_data... OK
+OK: migrate, user_custom_data_gin, user_email_ci_uniq & 9-col SSOProviderConfig
+Cache table 'django_cache_table' already exists.
+seed_openlims complete: lab_created=True, permissions_created=44, roles_created=5, grants_created=137, policy_created=True.
+seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
+seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
+OK: createcachetable & seed_openlims idempotent (non-re-granting verified)
+Operations to perform:
+  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
+Running migrations:
+  No migrations to apply.
+Cache table 'django_cache_table' already exists.
+seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
+Created initial superuser admin@example.org with admin role in default lab.
+bootstrap_db complete.
+Operations to perform:
+  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
+Running migrations:
+  No migrations to apply.
+Cache table 'django_cache_table' already exists.
+seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
+Initial superuser admin@example.org already exists; preserving existing credentials.
+bootstrap_db complete.
+Operations to perform:
+  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
+Running migrations:
+  No migrations to apply.
+Cache table 'django_cache_table' already exists.
+seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
+Initial superuser admin@example.org already exists; preserving existing credentials.
+bootstrap_db complete.
+Operations to perform:
+  Apply all migrations: account, accounts, admin, auth, contenttypes, core, mfa, sessions, socialaccount
+Running migrations:
+  No migrations to apply.
+Cache table 'django_cache_table' already exists.
+seed_openlims complete: lab_created=False, permissions_created=0, roles_created=0, grants_created=0, policy_created=False.
+Initial superuser admin@example.org already exists; preserving existing credentials.
+bootstrap_db complete.
+OK: concurrent bootstrap_db advisory lock & password preservation
+Rotated 506 value(s) in accounts_user.encrypted_data.
+Rotated 1 value(s) in accounts_ssoproviderconfig.client_secret.
+rotate_encryption_keys complete: columns_scanned=2, rows_rotated=507.
+Rotated 506 value(s) in accounts_user.encrypted_data.
+Rotated 1 value(s) in accounts_ssoproviderconfig.client_secret.
+rotate_encryption_keys complete: columns_scanned=2, rows_rotated=507.
+OK: rotate_encryption_keys (505 bulk Users + raw 9-col SSO + double-rotate no-wrap)
+seed_openlims complete: lab_created=False, permissions_created=44, roles_created=4, grants_created=137, policy_created=True.
+OK: OpenLIMSUserManager & create_superuser-before-seed_openlims ordering
+OK: OpenLIMSAccountAdapter, OpenLIMSSocialAccountAdapter & apply_oidc_group_mappings
+OK: get_effective_permissions, has_permission & API-key-before-superadmin
+OK: APIKey format, constant-time, throttling, MCP/expiry/revocation & validation
+OK: non-escalation, system role immutability, PROTECT & concurrent last-admin/deadlock guards
+OK: SecurityPolicy, RequestContextMiddleware & Enforce2FAMiddleware (sync+async+CSP)
