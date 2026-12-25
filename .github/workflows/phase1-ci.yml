@@ -3062,13 +3062,13 @@ jobs:
                       pass
                   else:
                       raise AssertionError("Expected ValidationError in M3 r2 validation test")
-              # Duplicate roles must not emit bogus ROLE_CHANGE audit
+              # Duplicate roles must not emit bogus ROLE_CHANGE audit (alice currently holds lab_member + supervisor)
               dup_audit_spy = []
               with mock.patch(
                   "apps.accounts.services._record_audit_if_installed",
                   side_effect=lambda **kw: dup_audit_spy.append(kw),
               ):
-                  update_user_account(su, alice, roles=[lm_role_ref, lm_role_ref])
+                  update_user_account(su, alice, roles=[lm_role_ref, sup_role_ref, lm_role_ref, sup_role_ref])
               assert dup_audit_spy == [], f"Expected no audit for duplicate unchanged roles, got {dup_audit_spy}"
               # create_or_update_lab happy path (create + update)
               ops_lab = create_or_update_lab(su, slug="ops-lab", name="Ops Lab")
@@ -3132,9 +3132,9 @@ jobs:
               assert User.objects.get(pk=winner_admin.pk).is_active is True
 
               # Concurrent PG16 AB-BA deadlock regression: delete_custom_role + update_user_account
-              dl_target = create_user_account(su, email="dl-target@example.org", roles=[lm_role_ref], labs=[lab_a])
+              dl_target = create_user_account(winner_admin, email="dl-target@example.org", roles=[lm_role_ref], labs=[lab_a])
               for dl_i in range(5):
-                  dl_role = create_role(su, slug=f"dl-role-{dl_i}", name=f"DL Role {dl_i}")
+                  dl_role = create_role(winner_admin, slug=f"dl-role-{dl_i}", name=f"DL Role {dl_i}")
                   dl_target.roles.add(dl_role)
                   dl_barrier = threading.Barrier(2)
                   dl_errs = []
