@@ -1,4 +1,4 @@
-=== PHASE 1 CI RUN 51772386930 (scope=m2-core, sha=5563c9f370ab8df246ffb4a8cc18c4e79d434340) ===
+=== PHASE 1 CI RUN 51796009829 (scope=m2-core, sha=83c5ec0271ad9a87d5d55fc3bac68f226380281c) ===
 Requirement already satisfied: pip in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (26.3.1)
 Obtaining file:///home/runner/work/openlims/openlims
   Installing build dependencies: started
@@ -7,7 +7,7 @@ Obtaining file:///home/runner/work/openlims/openlims
   Checking if build backend supports build_editable: finished with status 'done'
   Getting requirements to build editable: started
   Getting requirements to build editable: finished with status 'done'
-  /tmp/pip-build-env-npy15x8b/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-697kf9dw/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -23,7 +23,7 @@ Obtaining file:///home/runner/work/openlims/openlims
     corresp(dist, value, root_dir)
   Preparing editable metadata (pyproject.toml): started
   Preparing editable metadata (pyproject.toml): finished with status 'done'
-  /tmp/pip-build-env-npy15x8b/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-697kf9dw/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -112,7 +112,7 @@ Collecting pyjwt>=2.10.1 (from pyjwt[crypto]>=2.10.1->mcp<2.0,>=1.23->openlims==
 Collecting python-multipart>=0.0.9 (from mcp<2.0,>=1.23->openlims==0.1.0)
   Using cached python_multipart-0.0.37-py3-none-any.whl.metadata (6.5 kB)
 Collecting sse-starlette>=1.6.1 (from mcp<2.0,>=1.23->openlims==0.1.0)
-  Using cached sse_starlette-4.0.1-py3-none-any.whl.metadata (20 kB)
+  Downloading sse_starlette-4.0.2-py3-none-any.whl.metadata (21 kB)
 Collecting typing-extensions>=4.9.0 (from mcp<2.0,>=1.23->openlims==0.1.0)
   Using cached typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
 Collecting typing-inspection>=0.4.1 (from mcp<2.0,>=1.23->openlims==0.1.0)
@@ -271,7 +271,7 @@ Using cached referencing-0.37.0-py3-none-any.whl (26 kB)
 Using cached rpds_py-2026.12.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (370 kB)
 Using cached ruff-0.17.8-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (10.7 MB)
 Using cached sqlparse-0.6.1-py3-none-any.whl (51 kB)
-Using cached sse_starlette-4.0.1-py3-none-any.whl (23 kB)
+Downloading sse_starlette-4.0.2-py3-none-any.whl (24 kB)
 Using cached starlette-1.11.2-py3-none-any.whl (81 kB)
 Using cached typing_extensions-4.16.0-py3-none-any.whl (45 kB)
 Using cached typing_inspection-0.4.5-py3-none-any.whl (14 kB)
@@ -286,7 +286,7 @@ Using cached pycparser-3.12-py3-none-any.whl (62 kB)
 Building wheels for collected packages: openlims
   Building editable for openlims (pyproject.toml): started
   Building editable for openlims (pyproject.toml): finished with status 'done'
-  /tmp/pip-build-env-npy15x8b/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
+  /tmp/pip-build-env-697kf9dw/overlay/lib/python3.12/site-packages/setuptools/config/_apply_pyprojecttoml.py:82: BuildBackendWarning: `project.license` as a TOML table is deprecated
   !!
   
           ********************************************************************************
@@ -300,7 +300,7 @@ Building wheels for collected packages: openlims
   
   !!
     corresp(dist, value, root_dir)
-  /tmp/pip-build-env-npy15x8b/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
+  /tmp/pip-build-env-697kf9dw/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
   !!
   
           ********************************************************************************
@@ -310,12 +310,12 @@ Building wheels for collected packages: openlims
   
   !!
     with strategy, WheelFile(wheel_path, "w") as wheel_obj:
-  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=274ec6a8ab7d4df8390957dc951b6ac1b63edb063ebed2696e9adb5e73926225
-  Stored in directory: /tmp/pip-ephem-wheel-cache-z_8loxtk/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
+  Created wheel for openlims: filename=openlims-0.1.0-0.editable-py3-none-any.whl size=3990 sha256=2c8bbacd57e114afcb84cad57d15f4a1dfc7e42839ff3b1b563461e6770041af
+  Stored in directory: /tmp/pip-ephem-wheel-cache-924exjja/wheels/2c/22/11/19812be6e31ce9c182bc797d3b380cc08ea079c760789f985f
 Successfully built openlims
 Installing collected packages: filetype, whitenoise, urllib3, uritemplate, typing-extensions, sqlparse, ruff, rpds-py, qrcode, PyYAML, python-multipart, python-dotenv, pyjwt, pygments, pycparser, pyasn1, psycopg-binary, protobuf, pluggy, packaging, oauthlib, nh3, markdown, iniconfig, inflection, idna, httpx-sse, h11, gunicorn, google-crc32c, Faker, click, charset_normalizer, certifi, attrs, asgiref, annotated-types, uvicorn, typing-inspection, requests, referencing, pytest, pydantic-core, pyasn1-modules, psycopg-pool, psycopg, proto-plus, opentelemetry-api, httpcore, googleapis-common-protos, google-resumable-media, factory-boy, django, cffi, anyio, uvicorn-worker, starlette, pytest-django, pytest-asyncio, pydantic, jsonschema-specifications, httpx, drf-spectacular-sidecar, djangorestframework, django-storages, django-filter, django-csp, django-allauth, dj-database-url, cryptography, argon2-cffi-bindings, sse-starlette, pydantic-settings, jsonschema, google-auth, fido2, argon2-cffi, mcp, google-api-core, drf-spectacular, google-cloud-core, google-cloud-storage, openlims
 
-Successfully installed Faker-40.83.0 PyYAML-6.0.5 annotated-types-0.8.0 anyio-4.16.0 argon2-cffi-25.1.0 argon2-cffi-bindings-26.2.0 asgiref-3.14.0 attrs-26.1.0 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.5.3 click-8.5.1 cryptography-51.0.1 dj-database-url-3.2.0 django-5.2.20 django-allauth-65.23.3 django-csp-4.0 django-filter-26.2 django-storages-1.14.6 djangorestframework-3.18.3 drf-spectacular-0.30.0 drf-spectacular-sidecar-2026.10.1 factory-boy-3.3.3 fido2-2.3.0 filetype-1.2.0 google-api-core-2.46.2 google-auth-2.63.7 google-cloud-core-2.9.2 google-cloud-storage-3.18.2 google-crc32c-1.9.1 google-resumable-media-2.11.1 googleapis-common-protos-1.76.0 gunicorn-27.0.1 h11-0.16.0 httpcore-1.0.9 httpx-0.29.0 httpx-sse-0.4.3 idna-3.22 inflection-0.6.1 iniconfig-2.3.1 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 markdown-3.11.5 mcp-1.30.0 nh3-0.3.8 oauthlib-4.0.1 openlims-0.1.0 opentelemetry-api-1.46.2 packaging-26.4 pluggy-1.7.0 proto-plus-1.29.0 protobuf-7.37.1 psycopg-3.3.11 psycopg-binary-3.3.11 psycopg-pool-3.3.4 pyasn1-0.6.5 pyasn1-modules-0.4.2 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 pygments-2.21.1 pyjwt-2.15.1 pytest-9.2.0 pytest-asyncio-1.5.0 pytest-django-4.14.0 python-dotenv-1.2.4 python-multipart-0.0.37 qrcode-8.3.1 referencing-0.37.0 requests-2.34.2 rpds-py-2026.12.2 ruff-0.17.8 sqlparse-0.6.1 sse-starlette-4.0.1 starlette-1.11.2 typing-extensions-4.16.0 typing-inspection-0.4.5 uritemplate-4.2.0 urllib3-2.8.1 uvicorn-0.58.0 uvicorn-worker-0.4.0 whitenoise-6.12.0
+Successfully installed Faker-40.83.0 PyYAML-6.0.5 annotated-types-0.8.0 anyio-4.16.0 argon2-cffi-25.1.0 argon2-cffi-bindings-26.2.0 asgiref-3.14.0 attrs-26.1.0 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.5.3 click-8.5.1 cryptography-51.0.1 dj-database-url-3.2.0 django-5.2.20 django-allauth-65.23.3 django-csp-4.0 django-filter-26.2 django-storages-1.14.6 djangorestframework-3.18.3 drf-spectacular-0.30.0 drf-spectacular-sidecar-2026.10.1 factory-boy-3.3.3 fido2-2.3.0 filetype-1.2.0 google-api-core-2.46.2 google-auth-2.63.7 google-cloud-core-2.9.2 google-cloud-storage-3.18.2 google-crc32c-1.9.1 google-resumable-media-2.11.1 googleapis-common-protos-1.76.0 gunicorn-27.0.1 h11-0.16.0 httpcore-1.0.9 httpx-0.29.0 httpx-sse-0.4.3 idna-3.22 inflection-0.6.1 iniconfig-2.3.1 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 markdown-3.11.5 mcp-1.30.0 nh3-0.3.8 oauthlib-4.0.1 openlims-0.1.0 opentelemetry-api-1.46.2 packaging-26.4 pluggy-1.7.0 proto-plus-1.29.0 protobuf-7.37.1 psycopg-3.3.11 psycopg-binary-3.3.11 psycopg-pool-3.3.4 pyasn1-0.6.5 pyasn1-modules-0.4.2 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 pygments-2.21.1 pyjwt-2.15.1 pytest-9.2.0 pytest-asyncio-1.5.0 pytest-django-4.14.0 python-dotenv-1.2.4 python-multipart-0.0.37 qrcode-8.3.1 referencing-0.37.0 requests-2.34.2 rpds-py-2026.12.2 ruff-0.17.8 sqlparse-0.6.1 sse-starlette-4.0.2 starlette-1.11.2 typing-extensions-4.16.0 typing-inspection-0.4.5 uritemplate-4.2.0 urllib3-2.8.1 uvicorn-0.58.0 uvicorn-worker-0.4.0 whitenoise-6.12.0
 
 === RUFF CHECK ===
 All checks passed!
@@ -346,7 +346,6 @@ Running migrations:
   Applying auth.0012_alter_user_first_name_max_length... OK
   Applying core.0001_initial... OK
   Applying sessions.0001_initial...Readiness DB check failed: OperationalError
-Skipping suspicious storage path during quota calculation.
  OK
 Cache table 'django_cache_table' already exists.
 OK: migrate & idempotent createcachetable passed
@@ -355,8 +354,6 @@ OK: RequestContext isolation & foreign token checks passed
 OK: encryption helpers, fields, dynamic keys, rotate_token passed
 OK: CustomDataMixin & CodeSequence (incl. 10-thread race) passed
 OK: files.py validation, OOXML guards, BiDi/ext, traversal, serving passed
-OK: redaction.py scrubbing, cycles/depth/Mappings/case, FIFO hooks passed
-cleanup_orphan_files (delete) complete: scanned=0, orphans=0, deleted=0.
-OK: cleanup_orphan_files (errors/markers/symlinks/spaces), quota, FieldFile passed
-OK: rotate_encryption_keys (505 rows, NULL/'', timestamp, corrupt, FOR UPDATE/CAS) passed
-OK: seed_openlims (44 perms / 5 roles) & bootstrap_db fail-fast passed
+Traceback (most recent call last):
+  File "<stdin>", line 1053, in <module>
+AssertionError
