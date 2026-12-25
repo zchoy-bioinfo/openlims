@@ -867,8 +867,10 @@ jobs:
                   "dir/report.pdf/",
                   "dir\\report.pdf\\",
               ):
+                  raw_stream = io.BytesIO(b"ok")
+                  raw_stream.name = bad_raw_name
                   try:
-                      files_mod.validate_and_hash_upload(SimpleUploadedFile(bad_raw_name, b"ok"))
+                      files_mod.validate_and_hash_upload(raw_stream)
                   except ValidationError as exc:
                       assert exc.code == "invalid_filename", (bad_raw_name, exc.code)
                   else:
